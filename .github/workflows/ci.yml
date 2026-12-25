@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Node ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # scripts/fetch-wasm.sh pins the canon-rs release (the wasm bundle
+      # and the conformance corpus); public assets, fetched with curl.
+      - run: bash scripts/fetch-wasm.sh
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  package:
+    name: The published tarball carries the bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: bash scripts/fetch-wasm.sh
+      - run: npm install
+      - run: npm run build
+      - name: npm pack lists the wasm and the dist
+        shell: bash
+        run: |
+          npm pack --dry-run --json > pack.json
+          node -e '
+            const files = JSON.parse(require("fs").readFileSync("pack.json"))[0].files.map((f) => f.path);
+            for (const required of ["vendor/canon-wasm/canon_rs.js", "vendor/canon-wasm/canon_rs_bg.wasm", "dist/index.js", "dist/index.d.ts", "LICENSE"]) {
+              if (!files.includes(required)) { console.error("missing from the tarball:", required); process.exit(1); }
+            }
+            console.log(files.join("\n"));
+          '
