@@ -1,0 +1,45 @@
+{
+  "name": "canon-ts",
+  "version": "0.1.0",
+  "description": "The canon contract — canonical forms, canonical digests and canonical-equivalence comparison for XML, JSON and HTML: the TypeScript runtime over the canon-rs wasm bundle",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/moxml/canon-ts"
+  },
+  "files": [
+    "dist/",
+    "vendor/canon-wasm/canon_rs.js",
+    "vendor/canon-wasm/canon_rs.d.ts",
+    "vendor/canon-wasm/canon_rs_bg.wasm",
+    "vendor/canon-wasm/canon_rs_bg.wasm.d.ts",
+    "vendor/canon-wasm/LICENSE"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "bash scripts/fetch-wasm.sh && tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "fetch:wasm": "bash scripts/fetch-wasm.sh",
+    "pretest": "bash scripts/fetch-wasm.sh",
+    "pretypecheck": "bash scripts/fetch-wasm.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

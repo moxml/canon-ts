@@ -1,0 +1,241 @@
+// The TypeScript runtime's conformance suite: every row of the canon-rs
+// corpus (test/data, fetched at the canon-rs release pin) driven through
+// the wasm bundle — the same canonical bytes, digests, equivalence
+// answers and structured differences the Ruby gem and the Rust crate pin.
+// YAML rows are pinned as the bundle's explicit refusal.
+import { describe, expect, it, beforeAll } from "vitest";
+import { readFile } from "node:fs/promises";
+import {
+  CanonError,
+  canonicalBytes,
+  canonicalDigest,
+  canonicalForm,
+  diff,
+  equivalent,
+  init,
+  jcsCanonicalize,
+  rubyCanonicalDigest,
+  rubyCanonicalForm,
+  version,
+  type Format,
+  type Profile,
+} from "../src/index.js";
+
+interface Case {
+  input?: string;
+  doc?: string;
+  a?: string;
+  b?: string;
+  form?: string | { error?: string };
+  canonical?: string | Record<string, never>;
+  digest?: string;
+  error?: string;
+  with_comments?: boolean;
+  profile?: string;
+  equivalent?: boolean;
+  results?: Record<string, boolean | string>;
+  differences?: { path: string; code: string }[];
+}
+
+const data = new URL("./data/", import.meta.url);
+const corpus = JSON.parse(await readFile(new URL("conformance.json", data), "utf8")) as Record<
+  string,
+  Record<string, Case>
+>;
+const html = JSON.parse(await readFile(new URL("html_conformance.json", data), "utf8")) as Record<
+  string,
+  Record<string, Case>
+>;
+
+const profiles = (c: Case) => Object.entries(c.results ?? {}) as [Profile, boolean][];
+
+beforeAll(() => init());
+
+describe("package", () => {
+  it("exposes the canon-rs version the bundle was built from", () => {
+    expect(version()).toMatch(/^\d+\.\d+\.\d+/);
+  });
+});
+
+describe("XML C14N", () => {
+  for (const [name, c] of Object.entries(corpus.xml_c14n ?? {})) {
+    it(name, async () => {
+      if (c.error || typeof c.canonical === "object") {
+        await expect(canonicalForm("xml", c.input!)).rejects.toBeInstanceOf(CanonError);
+        return;
+      }
+      expect(await canonicalForm("xml", c.input!, { withComments: c.with_comments })).toBe(c.canonical);
+      if (c.digest) expect(await canonicalDigest("xml", c.input!)).toBe(c.digest);
+    });
+  }
+
+  it("keeps comments only on request", async () => {
+    expect(await canonicalForm("xml", "<r><!-- c --><a/></r>")).toBe("<r><a></a></r>");
+    expect(await canonicalForm("xml", "<r><!-- c --><a/></r>", { withComments: true })).toBe(
+      "<r><!-- c --><a></a></r>",
+    );
+  });
+
+  it("refuses relative namespace URIs", async () => {
+    await expect(canonicalForm("xml", '<r xmlns:e="relative"><e:a/></r>')).rejects.toThrow(
+      /Relative namespace URI/,
+    );
+  });
+
+  it("returns the canonical bytes", async () => {
+    expect(new TextDecoder().decode(await canonicalBytes("xml", "<r/>"))).toBe("<r></r>");
+  });
+});
+
+describe("digest stability", () => {
+  for (const [format, c] of Object.entries(corpus.digest_stability ?? {})) {
+    it(format, async () => {
+      if (format === "yaml") {
+        await expect(canonicalDigest("yaml", c.doc!)).rejects.toThrow(/yaml is not available in the wasm bundle/);
+        return;
+      }
+      const digest = format === "json" ? rubyCanonicalDigest : canonicalDigest;
+      expect(await digest(format as Format, c.doc!)).toBe(c.digest);
+    });
+  }
+});
+
+describe("JSON", () => {
+  for (const [name, c] of Object.entries(corpus.jcs ?? {})) {
+    it(`jcs/${name}`, async () => {
+      if (typeof c.canonical === "string") {
+        expect(await jcsCanonicalize(c.input!)).toBe(c.canonical);
+      } else {
+        await expect(jcsCanonicalize(c.input!)).rejects.toBeInstanceOf(CanonError);
+      }
+    });
+  }
+
+  it("refuses duplicate keys with a real Error", async () => {
+    await expect(jcsCanonicalize('{"a":1,"a":2}')).rejects.toThrow(/duplicate key "a"/);
+  });
+
+  it("is idempotent", async () => {
+    for (const doc of ['{"a":1,"b":[true,null]}', "[1e21,1e-7]", "{}"]) {
+      const once = await jcsCanonicalize(doc);
+      expect(await jcsCanonicalize(once)).toBe(once);
+    }
+  });
+
+  for (const [name, c] of Object.entries(corpus.json_formatter ?? {})) {
+    it(`ruby formatter/${name}`, async () => {
+      expect(await rubyCanonicalForm("json", c.input!)).toBe(c.form);
+      expect(await rubyCanonicalDigest("json", c.input!)).toBe(c.digest);
+    });
+  }
+
+  it("keeps JCS and Ruby's formatter distinct", async () => {
+    expect(await canonicalForm("json", '{ "b": 2, "a": 1 }')).toBe('{"a":1,"b":2}');
+    expect(await rubyCanonicalForm("json", '{ "b": 2, "a": 1 }')).toBe('{\n  "a": 1,\n  "b": 2\n}');
+  });
+});
+
+describe("HTML", () => {
+  for (const [name, c] of Object.entries(html.html_canon ?? {})) {
+    it(`canonical/${name}`, async () => {
+      expect(await canonicalForm("html", c.input!)).toBe(c.form);
+      expect(await rubyCanonicalForm("html", c.input!)).toBe(c.form);
+    });
+  }
+
+  for (const [name, c] of Object.entries(html.html_equivalence ?? {})) {
+    it(`equivalence/${name}`, async () => {
+      for (const [profile, expected] of profiles(c)) {
+        expect(await equivalent("html", c.a!, c.b!, { profile })).toBe(expected);
+      }
+    });
+  }
+});
+
+describe("equivalence", () => {
+  const sections: Record<string, Format> = {
+    xml_equivalence: "xml",
+    yaml_equivalence: "yaml",
+    json_equivalence: "json",
+  };
+  for (const [section, format] of Object.entries(sections)) {
+    for (const [name, c] of Object.entries(corpus[section] ?? {})) {
+      it(`${section}/${name}`, async () => {
+        for (const [profile] of profiles(c)) {
+          if (format === "yaml") {
+            await expect(equivalent(format, c.a!, c.b!, { profile })).rejects.toThrow(
+              /yaml is not available in the wasm bundle/,
+            );
+            continue;
+          }
+          const expected = c.results![profile];
+          expect(await equivalent(format, c.a!, c.b!, { profile })).toBe(expected);
+        }
+      });
+    }
+  }
+
+  it("compares plain text under the string format", async () => {
+    expect(await equivalent("string", "a", "b")).toBe(false);
+    expect(await equivalent("string", "a", "a")).toBe(true);
+  });
+
+  it("validates formats and profiles", async () => {
+    await expect(canonicalForm("toml" as Format, "a = 1")).rejects.toThrow(/Unsupported format/);
+    await expect(equivalent("xml", "<r/>", "<r/>", { profile: "lenient" as Profile })).rejects.toThrow(
+      /unknown profile/,
+    );
+    await expect(equivalent("json", "{}", "{}", { profile: "rendered" })).rejects.toBeInstanceOf(
+      CanonError,
+    );
+  });
+});
+
+describe("structured differences", () => {
+  for (const section of ["json_diffs", "yaml_diffs"]) {
+    const format = section.split("_")[0] as Format;
+    for (const [name, c] of Object.entries(corpus[section] ?? {})) {
+      it(`${section}/${name}`, async () => {
+        if (format === "yaml") {
+          await expect(diff(format, c.a!, c.b!, { profile: c.profile as Profile })).rejects.toThrow(
+            /yaml is not available in the wasm bundle/,
+          );
+          return;
+        }
+        const result = await diff(format, c.a!, c.b!, { profile: c.profile as Profile });
+        expect(result.equivalent).toBe(c.equivalent);
+        expect(result.isEquivalent()).toBe(c.equivalent);
+        expect(result.differences.map((d) => [d.path, d.code])).toEqual(
+          c.differences!.map((d) => [d.path, d.code]),
+        );
+      });
+    }
+  }
+
+  it("carries values, flags and the views", async () => {
+    const result = await diff("json", '{"outer":{"inner":1}}', '{"outer":{"inner":2}}');
+    expect(result.format).toBe("json");
+    expect(result.profile).toBe("default");
+    expect(result.profileDefinition).toBeNull();
+    expect(result.equivalent).toBe(false);
+    const [difference] = result.differences;
+    expect(difference).toMatchObject({
+      path: "outer.inner",
+      code: "unequal_primitives",
+      dimension: "value",
+      valueA: 1,
+      valueB: 2,
+      normative: true,
+    });
+    expect(result.normativeDifferences()).toEqual(result.differences);
+    expect(result.informativeDifferences()).toEqual([]);
+    expect(result.summary).toMatch(/^Not equivalent: /);
+  });
+
+  it("has no differences for equivalent documents", async () => {
+    const result = await diff("xml", "<r><a/></r>", "<r><a></a></r>");
+    expect(result.isEquivalent()).toBe(true);
+    expect(result.differences).toEqual([]);
+    expect(result.summary).toBe("Equivalent");
+  });
+});
