@@ -40,12 +40,19 @@ verify_sha() { # file expected label
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 
+# raw.githubusercontent.com answers 503 when the fleet's CI bursts hit it
+# (the same Backend.max_conn wall the Ruby workflows hit); retry the
+# retryable statuses instead of failing the run.
+fetch_url() { # url dest
+  curl -fsSL --retry 8 --retry-delay 5 --retry-all-errors --connect-timeout 20 -o "$2" "$1"
+}
+
 # Public release assets are fetched with curl, so a plain `npm install`
 # (including a git dependency) needs no `gh` and no token.
 target="$here/vendor/canon-wasm"
 if [ ! -f "$target/.pin" ] || [ "$(cat "$target/.pin")" != "${CANON_RS_RELEASE}" ]; then
   work="$(mktemp -d)"
-  curl -fsSL -o "$work/bundle.tgz" "$CANON_WASM_URL"
+  fetch_url "$CANON_WASM_URL" "$work/bundle.tgz"
   verify_sha "$work/bundle.tgz" "$CANON_WASM_SHA256" "canon-wasm-${CANON_RS_RELEASE#v}.tgz"
   rm -rf "$target"
   mkdir -p "$target"
@@ -64,8 +71,8 @@ fetch_corpus() { # file sha256
   mkdir -p "$here/test/data"
   local tmp
   tmp="$(mktemp)"
-  curl -fsSL -o "$tmp" \
-    "https://raw.githubusercontent.com/moxml/canon-rs/${CANON_RS_RELEASE}/tests/fixtures/$file"
+  fetch_url \
+    "https://raw.githubusercontent.com/moxml/canon-rs/${CANON_RS_RELEASE}/tests/fixtures/$file" "$tmp"
   verify_sha "$tmp" "$sha" "$file"
   mv "$tmp" "$here/test/data/$file"
   printf '%s\n' "$CANON_RS_RELEASE" > "$pin"
