@@ -1,22 +1,26 @@
 #!/usr/bin/env bash
-# Fetches the pinned wasm bundle and the conformance corpus from the
-# canon-rs release (the Rust implementation of the contract — one
-# implementation, bound per language):
+# Fetches the pinned wasm bundle and the conformance corpus from canon-rs
+# (the Rust implementation of the contract — one implementation, bound
+# per language):
 #   vendor/canon-wasm/                  — canon-wasm-<version>.tgz, the release
 #                                         asset wasm-release.yml attaches
-#   test/data/conformance.json          — the shared corpus at the same tag
+#   test/data/conformance.json          — the shared corpus at CANON_RS_CORPUS_REF
+#                                         (data pinned at a canon-rs commit so
+#                                         corpus additions do not wait for a
+#                                         wasm bundle release)
 #   test/data/html_conformance.json
 # The pins live here (one line each) so a canon-rs bump is a one-line diff.
 set -euo pipefail
 
 CANON_RS_RELEASE="${CANON_RS_RELEASE:-v0.1.3}"
+CANON_RS_CORPUS_REF="${CANON_RS_CORPUS_REF:-542e6feaab6b5195d38ce06a951f97acf72c5d05}"
 # sha256 of each pinned download. A release bump changes these too; an
 # override of a *_RELEASE variable needs the matching *_SHA256 override.
 # CANON_WASM_URL points at a locally built bundle (wasm-pack in canon-rs)
 # before the release asset exists.
 CANON_WASM_URL="${CANON_WASM_URL:-https://github.com/moxml/canon-rs/releases/download/${CANON_RS_RELEASE}/canon-wasm-${CANON_RS_RELEASE#v}.tgz}"
 CANON_WASM_SHA256="${CANON_WASM_SHA256:-4a9191ee2c33b87b2c14624bca666508272b291f66295847881f371fa7e57050}"
-CONFORMANCE_SHA256="${CONFORMANCE_SHA256:-9d3382a27e1688b4d4cebb33a3bd868a9cd0f15e6a75a433a7f63b2d11b19429}"
+CONFORMANCE_SHA256="${CONFORMANCE_SHA256:-686a6cd92305052e860beb5ea18358da748de14a52af0a8a712d7511c8ecf668}"
 HTML_SHA256="${HTML_SHA256:-44641f982eb8bc3eede3c281af85c2496912a87a4e43d148bc0d021863e7e211}"
 
 sha256_of() {
@@ -67,16 +71,16 @@ fi
 
 fetch_corpus() { # file sha256
   local file="$1" sha="$2" pin="$here/test/data/.pin-$1"
-  if [ -f "$pin" ] && [ "$(cat "$pin")" = "${CANON_RS_RELEASE}" ]; then return 0; fi
+  if [ -f "$pin" ] && [ "$(cat "$pin")" = "${CANON_RS_CORPUS_REF}" ]; then return 0; fi
   mkdir -p "$here/test/data"
   local tmp
   tmp="$(mktemp)"
   fetch_url \
-    "https://raw.githubusercontent.com/moxml/canon-rs/${CANON_RS_RELEASE}/tests/fixtures/$file" "$tmp"
+    "https://raw.githubusercontent.com/moxml/canon-rs/${CANON_RS_CORPUS_REF}/tests/fixtures/$file" "$tmp"
   verify_sha "$tmp" "$sha" "$file"
   mv "$tmp" "$here/test/data/$file"
-  printf '%s\n' "$CANON_RS_RELEASE" > "$pin"
-  echo "test/data/$file fetched at $CANON_RS_RELEASE"
+  printf '%s\n' "$CANON_RS_CORPUS_REF" > "$pin"
+  echo "test/data/$file fetched at $CANON_RS_CORPUS_REF"
 }
 
 fetch_corpus conformance.json "$CONFORMANCE_SHA256"

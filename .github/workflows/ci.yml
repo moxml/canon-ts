@@ -33,6 +33,17 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # The cross-runtime canonical identity gate (moxml/canon-rs#6): the
+  # reusable identity workflow drives this repository's identity suite
+  # against the same corpus the Ruby gem and the Rust crate assert.
+  identity:
+    name: Cross-runtime canonical identity
+    uses: moxml/canon-rs/.github/workflows/identity.yml@main
+    with:
+      canon_ts_ref: ${{ github.sha }}
+      with_typescript: true
+      with_python: false
+
   package:
     name: The published tarball carries the bundle
     runs-on: ubuntu-latest
