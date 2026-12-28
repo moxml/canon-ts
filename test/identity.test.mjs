@@ -13,7 +13,7 @@ import {
   init,
   rubyCanonicalDigest,
   rubyCanonicalForm,
-} from "../src/index.js";
+} from "../src/index";
 
 const data = new URL("./data/", import.meta.url);
 const corpus = JSON.parse(await readFile(new URL("conformance.json", data), "utf8"));
