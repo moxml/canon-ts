@@ -28,6 +28,18 @@ describe("canonical identity: digests", () => {
 
   for (const [name, c] of Object.entries(corpus.digests ?? {})) {
     it(`hashes ${name} identically`, async () => {
+      // The wasm bundle refuses YAML (the yeptris engine has no
+      // freestanding wasm build): pin the refusal, the same way the
+      // conformance suite's YAML rows do.
+      if (c.format === "yaml") {
+        await expect(rubyCanonicalDigest(c.format, c.input)).rejects.toThrow(
+          /yaml is not available in the wasm bundle/,
+        );
+        await expect(rubyCanonicalForm(c.format, c.input)).rejects.toThrow(
+          /yaml is not available in the wasm bundle/,
+        );
+        return;
+      }
       if (c.lane === "jcs") {
         expect(sha256(await canonicalBytes("json", c.input))).toBe(c.digest);
         expect(await canonicalDigest("json", c.input)).toBe(c.digest);
