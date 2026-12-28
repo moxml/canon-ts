@@ -13,22 +13,11 @@ import {
   init,
   rubyCanonicalDigest,
   rubyCanonicalForm,
-  type Format,
 } from "../src/index.js";
 
-interface DigestCase {
-  format: string;
-  input: string;
-  lane?: string;
-  digest: string;
-}
-
 const data = new URL("./data/", import.meta.url);
-const corpus = JSON.parse(await readFile(new URL("conformance.json", data), "utf8")) as Record<
-  string,
-  Record<string, DigestCase>
->;
-const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
+const corpus = JSON.parse(await readFile(new URL("conformance.json", data), "utf8"));
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 beforeAll(() => init());
 
@@ -45,9 +34,8 @@ describe("canonical identity: digests", () => {
         expect(sha256(await canonicalForm("json", c.input))).toBe(c.digest);
         return;
       }
-      const format = c.format as Format;
-      expect(await rubyCanonicalDigest(format, c.input)).toBe(c.digest);
-      expect(sha256(await rubyCanonicalForm(format, c.input))).toBe(c.digest);
+      expect(await rubyCanonicalDigest(c.format, c.input)).toBe(c.digest);
+      expect(sha256(await rubyCanonicalForm(c.format, c.input))).toBe(c.digest);
     });
   }
 });
