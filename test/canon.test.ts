@@ -14,6 +14,11 @@ import {
   equivalent,
   init,
   jcsCanonicalize,
+  merge,
+  mergeGenerate,
+  mergePatch,
+  patchApply,
+  patchGenerate,
   rubyCanonicalDigest,
   rubyCanonicalForm,
   version,
@@ -237,5 +242,99 @@ describe("structured differences", () => {
     expect(result.isEquivalent()).toBe(true);
     expect(result.differences).toEqual([]);
     expect(result.summary).toBe("Equivalent");
+  });
+});
+
+describe("patch and merge", () => {
+  it("generates and applies an RFC 6902 patch for JSON", async () => {
+    const patch = await patchGenerate("json", '{"a":1,"b":2}', '{"a":1,"b":3}');
+    expect(JSON.parse(patch)).toEqual([{ op: "replace", path: "/b", value: 3 }]);
+    expect(await patchApply("json", '{"a":1,"b":2}', patch)).toBe(
+      await rubyCanonicalForm("json", '{"a":1,"b":3}'),
+    );
+  });
+
+  it("generates and applies an RFC 5261 XML diff", async () => {
+    const patch = await patchGenerate("xml", "<doc><a>1</a></doc>", "<doc><a>2</a></doc>");
+    expect(patch).toContain("<diff>");
+    expect(await patchApply("xml", "<doc><a>1</a></doc>", patch)).toBe(
+      await canonicalForm("xml", "<doc><a>2</a></doc>"),
+    );
+  });
+
+  it("generates and applies an RFC 7396 merge patch", async () => {
+    const patch = await mergeGenerate("json", '{"a":1,"b":2}', '{"a":1,"c":3}');
+    expect(JSON.parse(patch)).toEqual({ a: 1, b: null, c: 3 });
+    expect(await mergePatch("json", '{"a":1,"b":2}', patch)).toBe(
+      await rubyCanonicalForm("json", '{"a":1,"c":3}'),
+    );
+  });
+
+  it("merges non-overlapping changes cleanly", async () => {
+    const result = await merge(
+      "json",
+      '{"a":1,"b":{"c":2,"d":3}}',
+      '{"a":10,"b":{"c":2,"d":3}}',
+      '{"a":1,"b":{"c":2,"d":30}}',
+    );
+    expect(result.clean).toBe(true);
+    expect(result.conflicts).toEqual([]);
+    expect(result.merged).toBe('{"a":10,"b":{"c":2,"d":30}}');
+  });
+
+  it("reports a value conflict, keeping ours", async () => {
+    const result = await merge("json", '{"a":1}', '{"a":2}', '{"a":3}');
+    expect(result.clean).toBe(false);
+    expect(result.merged).toBe('{"a":2}');
+    expect(result.conflicts).toEqual([{ path: "/a", reason: "value", base: 1, ours: 2, theirs: 3 }]);
+  });
+
+  it("reports add/add, modify/delete and sequence conflicts", async () => {
+    const addAdd = await merge("json", "{}", '{"x":1}', '{"x":2}');
+    expect(addAdd.clean).toBe(false);
+    expect(addAdd.merged).toBe('{"x":1}');
+    expect(addAdd.conflicts).toEqual([
+      { path: "/x", reason: "add_add", base: null, ours: 1, theirs: 2 },
+    ]);
+
+    // Theirs deletes, ours modifies: the modification is kept.
+    const modifyDelete = await merge("json", '{"a":1}', '{"a":2}', "{}");
+    expect(modifyDelete.clean).toBe(false);
+    expect(modifyDelete.merged).toBe('{"a":2}');
+    expect(modifyDelete.conflicts).toEqual([
+      { path: "/a", reason: "modify_delete", base: 1, ours: 2, theirs: null },
+    ]);
+
+    const sequence = await merge("json", "[1,2]", "[1,9,2]", "[1,8,2]");
+    expect(sequence.clean).toBe(false);
+    expect(sequence.merged).toBe("[1,9,2]");
+    expect(sequence.conflicts).toEqual([
+      { path: "", reason: "sequence_overlap", base: [], ours: [9], theirs: [8] },
+    ]);
+  });
+
+  it("refuses YAML, unrepresentable merge patches and failing operations", async () => {
+    await expect(patchGenerate("yaml", "a: 1\n", "a: 2\n")).rejects.toThrow(
+      /yaml is not available in the wasm bundle/,
+    );
+    await expect(patchApply("yaml", "a: 1\n", "[]")).rejects.toBeInstanceOf(CanonError);
+    await expect(mergePatch("yaml", "a: 1\n", '{"a":2}')).rejects.toThrow(
+      /yaml is not available in the wasm bundle/,
+    );
+    await expect(mergeGenerate("yaml", "a: 1\n", "a: 2\n")).rejects.toThrow(
+      /yaml is not available in the wasm bundle/,
+    );
+    await expect(merge("yaml", "a: 1\n", "a: 2\n", "a: 3\n")).rejects.toThrow(
+      /yaml is not available in the wasm bundle/,
+    );
+
+    await expect(patchApply("json", '{"a":1}', '[{"op":"test","path":"/a","value":2}]')).rejects.toThrow(
+      /test operation failed/,
+    );
+    await expect(mergeGenerate("json", '{"a":1}', '{"a":null}')).rejects.toThrow(
+      /RFC 7396 cannot represent a null value/,
+    );
+    await expect(patchApply("xml", "<doc/>", "<patch/>")).rejects.toThrow(/must have a <diff> root/);
+    await expect(merge("json", "{", "{}", "{}")).rejects.toBeInstanceOf(CanonError);
   });
 });
