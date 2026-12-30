@@ -13,6 +13,11 @@ import {
   equivalent as wasmEquivalent,
   initSync,
   jcs_canonicalize as wasmJcsCanonicalize,
+  merge as wasmMerge,
+  merge_generate as wasmMergeGenerate,
+  merge_patch as wasmMergePatch,
+  patch_apply as wasmPatchApply,
+  patch_generate as wasmPatchGenerate,
   ruby_canonical_digest as wasmRubyCanonicalDigest,
   ruby_canonical_form as wasmRubyCanonicalForm,
   version as wasmVersion,
@@ -67,6 +72,34 @@ export interface ComparisonResult {
   normativeDifferences(): Difference[];
   /** The differences tracked but excluded from equivalence. */
   informativeDifferences(): Difference[];
+}
+
+/** One conflict reported by the structural three-way merge. `reason` is
+ * `"value"` (both sides changed the value differently), `"add_add"`
+ * (both sides added the same key with different values),
+ * `"modify_delete"` (one side modified the value while the other
+ * deleted it) or `"sequence_overlap"` (both sides changed overlapping
+ * regions of the same sequence). */
+export interface MergeConflict {
+  /** JSON Pointer of the conflicting member ("" for the root). */
+  path: string;
+  reason: string;
+  /** The value at `path` in `base` (null when absent). */
+  base: unknown;
+  /** The value at `path` in `ours` (null when absent). */
+  ours: unknown;
+  /** The value at `path` in `theirs` (null when absent). */
+  theirs: unknown;
+}
+
+/** The result of the structural three-way merge (`merge`). */
+export interface MergeResult {
+  /** The merged document in the format's canonical form; on a conflict
+   * the conflicting regions keep `ours`. */
+  merged: string;
+  /** True when no conflict was reported. */
+  clean: boolean;
+  conflicts: MergeConflict[];
 }
 
 /** Every refusal of the contract (malformed input, unsupported format,
@@ -231,4 +264,51 @@ export async function diff(
 ): Promise<ComparisonResult> {
   await init();
   return wrap(() => toResult(JSON.parse(wasmDiff(format, first, second, options.profile ?? "default")) as RawComparison));
+}
+
+/** Generate the patch document taking `from` to `to`: RFC 6902 JSON
+ * Patch operations as compact JSON text for JSON and YAML, an RFC 5261
+ * `<diff>` XML document for XML. */
+export async function patchGenerate(format: Format, from: string, to: string): Promise<string> {
+  await init();
+  return wrap(() => wasmPatchGenerate(format, from, to));
+}
+
+/** Apply the patch document `patch` to `document` and return the
+ * patched document in the format's canonical form. `patch` is the patch
+ * document text: an RFC 6902 operations JSON document for JSON and
+ * YAML, an RFC 5261 `<diff>` XML document for XML. */
+export async function patchApply(format: Format, document: string, patch: string): Promise<string> {
+  await init();
+  return wrap(() => wasmPatchApply(format, document, patch));
+}
+
+/** Apply the RFC 7396 JSON Merge Patch `patch` (JSON text) to `target`
+ * and return the patched document in the format's canonical form. */
+export async function mergePatch(format: Format, target: string, patch: string): Promise<string> {
+  await init();
+  return wrap(() => wasmMergePatch(format, target, patch));
+}
+
+/** Generate the RFC 7396 JSON Merge Patch taking `from` to `to`, as
+ * compact JSON text. A target carrying a null member is unrepresentable
+ * (null is the delete operator) and refuses with a CanonError. */
+export async function mergeGenerate(format: Format, from: string, to: string): Promise<string> {
+  await init();
+  return wrap(() => wasmMergeGenerate(format, from, to));
+}
+
+/** Structurally merge `base`, `ours` and `theirs`: `merged` is the
+ * merged document in the format's canonical form (`ours` wins on a
+ * conflict), `clean` says whether any conflict was reported, and
+ * `conflicts` names each conflicting pointer with its `reason` and the
+ * three sides' values. */
+export async function merge(
+  format: Format,
+  base: string,
+  ours: string,
+  theirs: string,
+): Promise<MergeResult> {
+  await init();
+  return wrap(() => JSON.parse(wasmMerge(format, base, ours, theirs)) as MergeResult);
 }

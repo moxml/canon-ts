@@ -30,7 +30,8 @@ Node 18+ (ESM), or any browser bundler that can resolve a `.wasm` asset.
 import {
   canonicalForm, canonicalBytes, canonicalDigest,
   rubyCanonicalForm, rubyCanonicalDigest, jcsCanonicalize,
-  equivalent, diff, CanonError,
+  equivalent, diff, patchGenerate, patchApply,
+  mergePatch, mergeGenerate, merge, CanonError,
 } from "canon-ts";
 
 // Canonical forms
@@ -67,6 +68,23 @@ for (const d of result.differences) {
 result.normativeDifferences();     // the differences that affect equivalence
 result.informativeDifferences();   // tracked, but excluded from equivalence
 
+// Patches: RFC 6902 for JSON/YAML, RFC 5261 for XML, RFC 7396 merge patches
+const patch = await patchGenerate("json", '{"a":1,"b":2}', '{"a":1,"b":3}');
+                                                                    // [{"op":"replace","path":"/b","value":3}]
+await patchApply("json", '{"a":1,"b":2}', patch);                   // {\n  "a": 1,\n  "b": 3\n}
+const xmlDiff = await patchGenerate("xml", "<doc><a>1</a></doc>", "<doc><a>2</a></doc>");
+                                                                    // <diff>\n  <replace sel="doc/a/text()[1]">2</replace>\n</diff>
+await patchApply("xml", "<doc><a>1</a></doc>", xmlDiff);            // <doc><a>2</a></doc>
+const mergeP = await mergeGenerate("json", '{"a":1,"b":2}', '{"a":1,"c":3}');
+                                                                    // {"a":1,"b":null,"c":3}
+await mergePatch("json", '{"a":1,"b":2}', mergeP);                  // {\n  "a": 1,\n  "c": 3\n}
+
+// Structural three-way merge: merged canonical text, clean flag, conflicts
+const m = await merge("json", '{"a":1}', '{"a":2}', '{"a":3}');
+m.merged;                          // {"a":2}   (ours wins on conflict)
+m.clean;                           // false
+m.conflicts;                       // [{ path: "/a", reason: "value", base: 1, ours: 2, theirs: 3 }]
+
 // Refusals are CanonError (extends Error) carrying the contract's message
 try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonError; }
 ```
@@ -92,6 +110,24 @@ try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonEr
   `format`, `profile`, `profileDefinition`, `equivalent`, `summary`,
   `differences`, `isEquivalent()`, `normativeDifferences()`,
   `informativeDifferences()`.
+- `patchGenerate(format, from, to)` — the patch document text taking
+  `from` to `to`: RFC 6902 JSON Patch operations as compact JSON text for
+  JSON and YAML, an RFC 5261 `<diff>` XML document for XML.
+- `patchApply(format, document, patch)` — apply a patch document
+  (`patch` is the patch document text: RFC 6902 operations JSON for
+  JSON/YAML, an RFC 5261 `<diff>` document for XML) and return the
+  patched document in the format's canonical form.
+- `mergePatch(format, target, patch)` — apply an RFC 7396 JSON Merge
+  Patch (`patch` as JSON text) to `target` and return the patched
+  document in canonical form.
+- `mergeGenerate(format, from, to)` — the RFC 7396 merge patch taking
+  `from` to `to`, as compact JSON text; a target carrying a null member
+  is unrepresentable and refuses with `CanonError`.
+- `merge(format, base, ours, theirs)` — structural three-way merge
+  returning `MergeResult`: `merged` (merged document in canonical form,
+  `ours` wins on a conflict), `clean`, and `conflicts` (`MergeConflict`:
+  `path`, `reason` — `"value"`, `"add_add"`, `"modify_delete"` or
+  `"sequence_overlap"` — `base`, `ours`, `theirs`, `null` when absent).
 - `Difference` — `path`, `dimension`, `code` (Ruby Canon's snake_case diff
   codes), `reason`, `valueA`, `valueB`, `normative`.
 - `CanonError` — every refusal (malformed input, unsupported format,
@@ -104,18 +140,27 @@ try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonEr
 **YAML is refused in the wasm bundle**: the yeptris YAML engine has no
 freestanding wasm build (its browser build needs Emscripten's libc, which
 collides with leptris's wasm libc shim in one module), so every YAML
-surface throws `CanonError: Unsupported format: yaml is not available in
-the wasm bundle …`. XML, HTML and JSON are complete.
+surface — canonical forms, digests, comparison, structured diffs, patches
+and merges — throws `CanonError: Unsupported format: yaml is not available
+in the wasm bundle …`. XML, HTML and JSON are complete.
 
 ## Conformance
 
-`test/canon.test.ts` drives every row of the canon-rs corpus through the
-bundle — XML C14N vectors (with and without comments), JSON JCS vectors
-and refusals, Ruby's JSON formatter vectors, digest stability pins,
-equivalence across every profile, structured diffs, the HTML canonical
-forms and equivalence rows, and the pinned YAML refusals. The corpus is
-fetched at the canon-rs release pin (`scripts/fetch-wasm.sh`), which is
-also the release whose `canon-wasm-<version>.tgz` bundle is vendored.
+`test/canon.test.ts` drives the canon-rs corpus's canonicalization,
+comparison and digest sections through the bundle — XML C14N vectors
+(with and without comments), JSON JCS vectors and refusals, Ruby's JSON
+formatter vectors, digest stability pins, equivalence across every
+profile, structured diffs, the HTML canonical forms and equivalence
+rows, and the pinned YAML refusals — plus unit tests for the
+`patchGenerate`, `patchApply`, `mergePatch`, `mergeGenerate` and `merge`
+wrappers (round trips, the structural merge result shape, error paths).
+`test/identity.test.mjs` is the cross-runtime identity gate: it pins the
+TypeScript side of the corpus's `digests` and `patch` sections (every
+RFC 6902 generation and application row, RFC 5261 XML diff row and
+RFC 7396 merge patch row) to the same answers the Ruby gem and the Rust
+crate assert. The corpus is fetched at the canon-rs release pin
+(`scripts/fetch-wasm.sh`), which is also the release whose
+`canon-wasm-<version>.tgz` bundle is vendored.
 
 ## Development
 
