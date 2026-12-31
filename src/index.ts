@@ -9,6 +9,10 @@ import {
   canonical_digest as wasmCanonicalDigest,
   canonical_form as wasmCanonicalForm,
   CanonicalStream as wasmCanonicalStream,
+  cbor_canonical_digest as wasmCborCanonicalDigest,
+  cbor_canonical_form as wasmCborCanonicalForm,
+  cbor_diff as wasmCborDiff,
+  cbor_equivalent as wasmCborEquivalent,
   default as wasmInit,
   diff as wasmDiff,
   DigestStream as wasmDigestStream,
@@ -20,6 +24,10 @@ import {
   merge_patch as wasmMergePatch,
   patch_apply as wasmPatchApply,
   patch_generate as wasmPatchGenerate,
+  rdfc_canonical_digest as wasmRdfcCanonicalDigest,
+  rdfc_canonicalize as wasmRdfcCanonicalize,
+  rdfc_diff as wasmRdfcDiff,
+  rdfc_equivalent as wasmRdfcEquivalent,
   ruby_canonical_digest as wasmRubyCanonicalDigest,
   ruby_canonical_form as wasmRubyCanonicalForm,
   semantic_diff as wasmSemanticDiff,
@@ -298,6 +306,55 @@ export interface SemanticDiffOptions extends CompareOptions {
   match?: SemanticMatchOptions;
 }
 
+/** Kind of one CBOR data-model difference (`CborDifference.kind`). */
+export type CborDifferenceKind = "missing_node" | "extra_node" | "type_mismatch" | "value_mismatch";
+
+/** One difference between two CBOR documents over the data model.
+ * `path` is `""` for the root, `/N` for an array index, `/key` for a
+ * text map key (RFC 6901 escaped) and `/<diagnostic>` for a key of any
+ * other type; `valueA`/`valueB` are the diagnostic notation of the item
+ * on that side (`null` when the item is absent). */
+export interface CborDifference {
+  path: string;
+  kind: CborDifferenceKind;
+  message: string;
+  valueA: string | null;
+  valueB: string | null;
+}
+
+/** The result of comparing two CBOR documents (`cborDiff`). Maps
+ * compare key-order-insensitively, all NaNs are equal, `-0.0` and
+ * `+0.0` are distinct and integers and floats are different types. */
+export interface CborDiffResult {
+  /** True when the two documents share one deterministic encoding. */
+  equivalent: boolean;
+  differences: CborDifference[];
+  isEquivalent(): boolean;
+}
+
+/** Kind of one RDF dataset difference (`RdfcDifference.kind`). */
+export type RdfcDifferenceKind = "missing_quad" | "extra_quad";
+
+/** One statement-level difference between two RDF datasets, expressed
+ * over their canonical N-Quads forms (blank nodes carry the canonical
+ * `c14n` labels). `graph` is `""` for the default graph, otherwise the
+ * canonical N-Quads graph term (`<iri>` or `_:c14nN`); `statement` is
+ * the canonical N-Quads statement without the trailing newline. */
+export interface RdfcDifference {
+  graph: string;
+  kind: RdfcDifferenceKind;
+  message: string;
+  statement: string;
+}
+
+/** The result of comparing two RDF datasets (`rdfcDiff`). */
+export interface RdfcDiffResult {
+  /** True when the datasets are isomorphic (same canonical N-Quads). */
+  equivalent: boolean;
+  differences: RdfcDifference[];
+  isEquivalent(): boolean;
+}
+
 /** The streaming SHA-256 digest state machine (`createDigestStream`):
  * feed the document in chunks with `update`, then `finish` returns the
  * lowercase SHA-256 hex digest of the canonical form — the same value
@@ -354,6 +411,31 @@ interface RawComparison {
   differences: RawDifference[];
 }
 
+interface RawCborDifference {
+  path: string;
+  kind: string;
+  message: string;
+  value_a: string | null;
+  value_b: string | null;
+}
+
+interface RawCborDiffResult {
+  equivalent: boolean;
+  differences: RawCborDifference[];
+}
+
+interface RawRdfcDifference {
+  graph: string;
+  kind: string;
+  message: string;
+  statement: string;
+}
+
+interface RawRdfcDiffResult {
+  equivalent: boolean;
+  differences: RawRdfcDifference[];
+}
+
 function wrap<T>(fn: () => T): T {
   try {
     return fn();
@@ -386,6 +468,35 @@ function toResult(raw: RawComparison): ComparisonResult {
     isEquivalent: () => raw.equivalent,
     normativeDifferences: () => differences.filter((d) => d.normative),
     informativeDifferences: () => differences.filter((d) => !d.normative),
+  };
+}
+
+function toCborDiffResult(raw: RawCborDiffResult): CborDiffResult {
+  const differences: CborDifference[] = raw.differences.map((difference) => ({
+    path: difference.path,
+    kind: difference.kind as CborDifferenceKind,
+    message: difference.message,
+    valueA: difference.value_a,
+    valueB: difference.value_b,
+  }));
+  return {
+    equivalent: raw.equivalent,
+    differences,
+    isEquivalent: () => raw.equivalent,
+  };
+}
+
+function toRdfcDiffResult(raw: RawRdfcDiffResult): RdfcDiffResult {
+  const differences: RdfcDifference[] = raw.differences.map((difference) => ({
+    graph: difference.graph,
+    kind: difference.kind as RdfcDifferenceKind,
+    message: difference.message,
+    statement: difference.statement,
+  }));
+  return {
+    equivalent: raw.equivalent,
+    differences,
+    isEquivalent: () => raw.equivalent,
   };
 }
 
@@ -841,6 +952,82 @@ export async function semanticDiffOptions(
       ) as RawSemanticResult,
     ),
   );
+}
+
+/** RFC 8949 Section 4.2.1 deterministic encoding of any well-formed CBOR
+ * input: preferred (shortest) argument forms for integers, lengths and
+ * tags, definite lengths only, map keys sorted bytewise by their
+ * deterministic encodings, the shortest binary16/32/64 float form that
+ * preserves the value and the canonical half-precision quiet NaN
+ * `f9 7e00`. Duplicate map keys, reserved simple values, invalid UTF-8
+ * and malformed input refuse with a CanonError. */
+export async function cborCanonicalForm(input: Uint8Array | number[]): Promise<Uint8Array> {
+  await init();
+  return wrap(() => wasmCborCanonicalForm(input));
+}
+
+/** Lowercase SHA-256 hex digest of the deterministic encoding of a CBOR
+ * document. */
+export async function cborCanonicalDigest(input: Uint8Array | number[]): Promise<string> {
+  await init();
+  return wrap(() => wasmCborCanonicalDigest(input));
+}
+
+/** True when two CBOR documents have the same deterministic encoding:
+ * maps compare key-order-insensitively, all NaNs are equal, `-0.0` and
+ * `+0.0` are distinct and integers and floats are different types. */
+export async function cborEquivalent(
+  first: Uint8Array | number[],
+  second: Uint8Array | number[],
+): Promise<boolean> {
+  await init();
+  return wrap(() => wasmCborEquivalent(first, second));
+}
+
+/** The structured CBOR comparison over the data model: `equivalent` and
+ * `differences` (each `path`, `kind`, `message` and the diagnostic
+ * notation of the item on each side). Malformed input refuses with a
+ * CanonError rather than reporting a difference. */
+export async function cborDiff(
+  first: Uint8Array | number[],
+  second: Uint8Array | number[],
+): Promise<CborDiffResult> {
+  await init();
+  return wrap(() => toCborDiffResult(JSON.parse(wasmCborDiff(first, second)) as RawCborDiffResult));
+}
+
+/** W3C RDF Dataset Canonicalization 1.0 (RDFC-1.0) canonical N-Quads
+ * form of an N-Quads document: deterministic blank-node relabeling
+ * (`_:c14n0`, `_:c14n1`, ...), statements sorted into code point order,
+ * canonical escaping and literal formatting. Malformed N-Quads, datasets
+ * that exhaust the Hash N-Degree Quads work budget and the hazard limits
+ * refuse with a CanonError. */
+export async function rdfcCanonicalize(input: string): Promise<string> {
+  await init();
+  return wrap(() => wasmRdfcCanonicalize(input));
+}
+
+/** Lowercase SHA-256 hex digest of the canonical N-Quads form of an
+ * N-Quads document. */
+export async function rdfcCanonicalDigest(input: string): Promise<string> {
+  await init();
+  return wrap(() => wasmRdfcCanonicalDigest(input));
+}
+
+/** True when two N-Quads documents describe equivalent RDF datasets
+ * (isomorphic blank-node relabeling; every other term must match). */
+export async function rdfcEquivalent(first: string, second: string): Promise<boolean> {
+  await init();
+  return wrap(() => wasmRdfcEquivalent(first, second));
+}
+
+/** The structured RDF dataset comparison over the canonical N-Quads
+ * forms: `equivalent` and statement-level `differences` grouped by
+ * `graph` (`""` for the default graph, otherwise the canonical graph
+ * term). Malformed N-Quads refuses with a CanonError. */
+export async function rdfcDiff(first: string, second: string): Promise<RdfcDiffResult> {
+  await init();
+  return wrap(() => toRdfcDiffResult(JSON.parse(wasmRdfcDiff(first, second)) as RawRdfcDiffResult));
 }
 
 /** Start a streaming SHA-256 digest for `format` (`xml`, `json`, `html`,

@@ -5,11 +5,16 @@
 // YAML rows are pinned as the bundle's explicit refusal.
 import { describe, expect, it, beforeAll } from "vitest";
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import {
   CanonError,
   canonicalBytes,
   canonicalDigest,
   canonicalForm,
+  cborCanonicalDigest,
+  cborCanonicalForm,
+  cborDiff,
+  cborEquivalent,
   createCanonicalStream,
   createDigestStream,
   diff,
@@ -21,6 +26,10 @@ import {
   mergePatch,
   patchApply,
   patchGenerate,
+  rdfcCanonicalDigest,
+  rdfcCanonicalize,
+  rdfcDiff,
+  rdfcEquivalent,
   rubyCanonicalDigest,
   rubyCanonicalForm,
   semanticDiff,
@@ -763,5 +772,616 @@ describe("streaming digest and canonical writer", () => {
     const broken = await createDigestStream("xml");
     broken.update(encoder.encode("<r>"));
     expect(() => broken.finish()).toThrow(CanonError);
+  });
+});
+
+describe("deterministic CBOR", () => {
+  const fromHex = (hex: string): Uint8Array =>
+    Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16));
+  const toHex = (bytes: Uint8Array): string =>
+    Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const sha256Hex = (bytes: Uint8Array): string =>
+    createHash("sha256").update(bytes).digest("hex");
+  const canonicalHex = async (hex: string): Promise<string> =>
+    toHex(await cborCanonicalForm(fromHex(hex)));
+
+  // RFC 8949 Appendix A (Table 6), "Examples of Encoded CBOR Data
+  // Items": already-deterministic encodings are fixed points.
+  const appendixA = [
+    "00", "01", "0a", "17", "1818", "1819", "1864", "1903e8", "1a000f4240",
+    "1b000000e8d4a51000", "1bffffffffffffffff", "c249010000000000000000",
+    "3bffffffffffffffff", "c349010000000000000000", "20", "29", "3863", "3903e7",
+    "f90000", "f98000", "f93c00", "fb3ff199999999999a", "f93e00", "f97bff",
+    "fa47c35000", "fa7f7fffff", "fb7e37e43c8800759c", "f90001", "f90400", "f9c400",
+    "fbc010666666666666", "f97c00", "f97e00", "f9fc00", "f4", "f5", "f6", "f7", "f0",
+    "f8ff", "c074323031332d30332d32315432303a30343a30305a", "c11a514b67b0",
+    "c1fb41d452d9ec200000", "d74401020304", "d818456449455446",
+    "d82076687474703a2f2f7777772e6578616d706c652e636f6d", "40", "4401020304",
+    "60", "6161", "6449455446", "62225c", "62c3bc", "63e6b0b4", "64f0908591", "80",
+    "83010203", "8301820203820405",
+    "98190102030405060708090a0b0c0d0e0f101112131415161718181819", "a0", "a201020304",
+    "a26161016162820203", "826161a161626163",
+    "a56161614161626142616361436164614461656145",
+  ];
+
+  it("is a fixed point on RFC 8949 Appendix A deterministic vectors", async () => {
+    for (const vector of appendixA) {
+      const bytes = fromHex(vector);
+      const canonical = await cborCanonicalForm(bytes);
+      expect(canonical).toBeInstanceOf(Uint8Array);
+      expect(toHex(canonical)).toBe(vector);
+      // The canonical digest is the SHA-256 of the canonical bytes.
+      expect(await cborCanonicalDigest(bytes)).toBe(sha256Hex(bytes));
+      expect(await cborCanonicalDigest(bytes)).toMatch(/^[0-9a-f]{64}$/);
+    }
+    // The wasm face accepts a plain number[] as well as Uint8Array.
+    expect(toHex(await cborCanonicalForm([0x83, 0x01, 0x02, 0x03]))).toBe("83010203");
+  });
+
+  it("normalizes non-preferred floats to the shortest form and NaNs to f97e00", async () => {
+    const cases: [string, string][] = [
+      ["fa7f800000", "f97c00"],
+      ["fa7fc00000", "f97e00"],
+      ["faff800000", "f9fc00"],
+      ["fb7ff0000000000000", "f97c00"],
+      ["fb7ff8000000000000", "f97e00"],
+      ["fbfff0000000000000", "f9fc00"],
+      ["fbfff8000000000000", "f97e00"],
+      ["fa3f800000", "f93c00"],
+      ["fb3ff0000000000000", "f93c00"],
+      ["fb3ff199999999999a", "fb3ff199999999999a"],
+      ["fb40f86a0000000000", "fa47c35000"],
+      ["fa49742408", "fa49742408"],
+    ];
+    for (const [input, expected] of cases) {
+      expect(await canonicalHex(input)).toBe(expected);
+    }
+    // Every NaN variant collapses to the canonical half-precision quiet NaN.
+    const nans = [
+      "f97e00",
+      "f97e01",
+      "f9fe00",
+      "fa7fc00000",
+      "faffc00001",
+      "fb7ff8000000000000",
+      "fbfff8000000000000",
+    ];
+    for (const nan of nans) {
+      expect(await canonicalHex(nan)).toBe("f97e00");
+    }
+    for (const left of nans) {
+      for (const right of nans) {
+        expect(await cborEquivalent(fromHex(left), fromHex(right))).toBe(true);
+      }
+    }
+  });
+
+  it("normalizes indefinite-length input to definite lengths", async () => {
+    const cases: [string, string][] = [
+      ["5f42010243030405ff", "450102030405"],
+      ["7f657374726561646d696e67ff", "6973747265616d696e67"],
+      ["9fff", "80"],
+      ["9f018202039f0405ffff", "8301820203820405"],
+      ["9f01820203820405ff", "8301820203820405"],
+      ["83018202039f0405ff", "8301820203820405"],
+      ["83019f0203ff820405", "8301820203820405"],
+      [
+        "9f0102030405060708090a0b0c0d0e0f101112131415161718181819ff",
+        "98190102030405060708090a0b0c0d0e0f101112131415161718181819",
+      ],
+      ["bf61610161629f0203ffff", "a26161016162820203"],
+      ["826161bf61626163ff", "826161a161626163"],
+      ["bf6346756ef563416d7421ff", "a263416d74216346756ef5"],
+    ];
+    for (const [input, expected] of cases) {
+      expect(await canonicalHex(input)).toBe(expected);
+      // The canonical output is itself deterministic (a fixed point).
+      expect(await canonicalHex(expected)).toBe(expected);
+    }
+  });
+
+  it("sorts map keys bytewise by their deterministic encodings (RFC 8949 4.2.1)", async () => {
+    // Bytewise-lexicographic, not length-first: 100 (0x1864) sorts
+    // before -1 (0x20) although -1 encodes shorter.
+    expect(await canonicalHex("a22001186402")).toBe("a21864022001");
+    // ±0.0 are distinct keys: +0.0 (f90000) sorts before -0.0 (f98000).
+    expect(await canonicalHex("a2f9800002f9000001")).toBe("a2f9000001f9800002");
+    // Text keys sort bytewise: "a" (6161) before "b" (6162).
+    expect(await canonicalHex("a2616202616101")).toBe("a2616101616202");
+    // The RFC 8949 Section 4.2.1 key-order example, given with reversed
+    // entries: keys 0a, 1864, 20, 617a, 626161, 63e29883, 811864, 8120,
+    // f4, f5, f6.
+    expect(
+      await canonicalHex("ab811864000a00f60063e29883002000186400f50062616100f400617a00812000"),
+    ).toBe("ab0a001864002000617a006261610063e298830081186400812000f400f500f600");
+  });
+
+  it("treats ±0.0 as distinct and integers as a different type from floats", async () => {
+    expect(await cborEquivalent(fromHex("f90000"), fromHex("f98000"))).toBe(false);
+    const zeros = await cborDiff(fromHex("f90000"), fromHex("f98000"));
+    expect(zeros.equivalent).toBe(false);
+    expect(zeros.isEquivalent()).toBe(false);
+    expect(zeros.differences).toEqual([
+      {
+        path: "",
+        kind: "value_mismatch",
+        message: "floating-point values differ",
+        valueA: "0.0",
+        valueB: "-0.0",
+      },
+    ]);
+    // 1 vs 1.0: different CBOR data-model types, not merely different values.
+    expect(await cborEquivalent(fromHex("01"), fromHex("f93c00"))).toBe(false);
+    const types = await cborDiff(fromHex("01"), fromHex("f93c00"));
+    expect(types.differences).toEqual([
+      {
+        path: "",
+        kind: "type_mismatch",
+        message: "type mismatch: unsigned integer vs floating-point number",
+        valueA: "1",
+        valueB: "1.0",
+      },
+    ]);
+    // Malformed input is an error, not `false`.
+    await expect(cborEquivalent(fromHex("ff"), fromHex("00"))).rejects.toBeInstanceOf(CanonError);
+    await expect(cborDiff(fromHex("ff"), fromHex("00"))).rejects.toBeInstanceOf(CanonError);
+  });
+
+  it("compares by data model: key order, indefinite lengths and non-preferred forms are equivalent", async () => {
+    const pairs: [string, string][] = [
+      ["a2616101616202", "a2616202616101"],
+      ["a2616101616202", "bf616101616202ff"],
+      ["1864", "190064"],
+      ["fa3f800000", "f93c00"],
+      ["5f42010243030405ff", "450102030405"],
+      ["7f657374726561646d696e67ff", "6973747265616d696e67"],
+      ["c101", "c101"],
+    ];
+    for (const [left, right] of pairs) {
+      expect(await cborEquivalent(fromHex(left), fromHex(right))).toBe(true);
+      expect(await cborCanonicalDigest(fromHex(left))).toBe(
+        await cborCanonicalDigest(fromHex(right)),
+      );
+      const result = await cborDiff(fromHex(left), fromHex(right));
+      expect(result.equivalent).toBe(true);
+      expect(result.isEquivalent()).toBe(true);
+      expect(result.differences).toEqual([]);
+    }
+    // Array order, tag numbers, map values and types all matter.
+    const differing: [string, string][] = [
+      ["820102", "820201"],
+      ["c100", "c200"],
+      ["a2616101616202", "a2616101616203"],
+      ["01", "f6"],
+    ];
+    for (const [left, right] of differing) {
+      expect(await cborEquivalent(fromHex(left), fromHex(right))).toBe(false);
+      expect((await cborDiff(fromHex(left), fromHex(right))).equivalent).toBe(false);
+    }
+  });
+
+  it("reports structured data-model differences (cborDiff)", async () => {
+    // First:  {"a": [1, 2], "b": 3}
+    // Second: {"a": [1, 4, 5], "c": true}
+    const result = await cborDiff(fromHex("a26161820102616203"), fromHex("a26161830104056163f5"));
+    expect(result.equivalent).toBe(false);
+    expect(result.isEquivalent()).toBe(false);
+    expect(result.differences).toEqual([
+      {
+        path: "/a/1",
+        kind: "value_mismatch",
+        message: "unsigned integers differ",
+        valueA: "2",
+        valueB: "4",
+      },
+      {
+        path: "/a/2",
+        kind: "extra_node",
+        message: "item present only in the second document",
+        valueA: null,
+        valueB: "5",
+      },
+      {
+        path: "/b",
+        kind: "missing_node",
+        message: 'map key "b" present only in the first document',
+        valueA: "3",
+        valueB: null,
+      },
+      {
+        path: "/c",
+        kind: "extra_node",
+        message: 'map key "c" present only in the second document',
+        valueA: null,
+        valueB: "true",
+      },
+    ]);
+
+    // Text map keys are RFC 6901 escaped; non-text keys use diagnostic
+    // notation; tags with different numbers mismatch.
+    const escaped = await cborDiff(fromHex("a163612f6201"), fromHex("a163612f6202"));
+    expect(escaped.differences[0].path).toBe("/a~1b");
+    const intKey = await cborDiff(fromHex("a1016161"), fromHex("a1016162"));
+    expect(intKey.differences[0].path).toBe("/1");
+    const tags = await cborDiff(fromHex("c101"), fromHex("c201"));
+    expect(tags.differences).toEqual([
+      {
+        path: "",
+        kind: "value_mismatch",
+        message: "tag numbers differ: 1 vs 2",
+        valueA: "1(1)",
+        valueB: "2(1)",
+      },
+    ]);
+    // Identical tags recurse into the tagged item.
+    const tagInner = await cborDiff(fromHex("c101"), fromHex("c102"));
+    expect(tagInner.differences).toHaveLength(1);
+    expect(tagInner.differences[0].kind).toBe("value_mismatch");
+    expect(tagInner.differences[0].path).toBe("");
+  });
+
+  it("refuses malformed, duplicate-key, invalid-UTF-8 and over-limit CBOR with CanonError", async () => {
+    // Malformed encodings (truncated arguments, reserved additional
+    // information, indefinite-length forms in the wrong places, trailing
+    // bytes, unterminated items).
+    const malformed = [
+      "", "18", "1901", "1c", "1f", "3f", "df", "436162", "6261", "8301", "a101",
+      "c0", "fb3ff000", "f93c", "0000", "00ff", "bf6161ff", "5f", "9f", "ff",
+      "7f61c361bcff",
+    ];
+    for (const input of malformed) {
+      const call = cborCanonicalForm(fromHex(input));
+      await expect(call).rejects.toBeInstanceOf(CanonError);
+      await expect(call).rejects.toThrow(/CBOR parse error/);
+    }
+    await expect(cborCanonicalForm(fromHex("1c"))).rejects.toThrow(
+      /reserved additional information 28 for integer/,
+    );
+    // Reserved simple values 24..=31.
+    await expect(cborCanonicalForm(fromHex("f818"))).rejects.toThrow(/invalid simple value 24/);
+    // Invalid UTF-8 in a text string.
+    await expect(cborCanonicalForm(fromHex("6180"))).rejects.toThrow(/invalid UTF-8 in text string/);
+    // Duplicate map keys — including a NaN key rewritten to the canonical
+    // half-precision encoding from a double.
+    await expect(cborCanonicalForm(fromHex("a201010102"))).rejects.toThrow(
+      /CBOR duplicate map key/,
+    );
+    await expect(cborCanonicalForm(fromHex("a2f97e0001fa7fc0000002"))).rejects.toThrow(
+      /CBOR duplicate map key: duplicate map key NaN/,
+    );
+    // Nesting beyond 128 levels (129 nested arrays around unsigned 0).
+    const deep = new Uint8Array(130);
+    deep.fill(0x81);
+    deep[129] = 0x00;
+    await expect(cborCanonicalForm(deep)).rejects.toThrow(
+      /cbor_depth \(129\) exceeds limit \(128\)/,
+    );
+    // More than 1,000,000 data items (a 4-byte-length array of 1,000,001 zeros).
+    const count = 1_000_001;
+    const wide = new Uint8Array(5 + count);
+    wide.set([0x9a, 0x00, 0x0f, 0x42, 0x41]);
+    await expect(cborCanonicalForm(wide)).rejects.toThrow(
+      /cbor_nodes \(1000001\) exceeds limit \(1000000\)/,
+    );
+  });
+});
+
+describe("RDFC-1.0", () => {
+  const sha256Hex = (text: string): string =>
+    createHash("sha256").update(text, "utf8").digest("hex");
+
+  // W3C RDF Dataset Canonicalization 1.0 Recommendation, Section 4.4.2
+  // Example 2 ("Unique hashes"): e0 is issued c14n0 and e1 c14n1.
+  it("canonicalizes the spec unique-hashes example", async () => {
+    const input = [
+      "<http://example.com/#p> <http://example.com/#q> _:e0 .",
+      "<http://example.com/#p> <http://example.com/#r> _:e1 .",
+      "_:e0 <http://example.com/#s> <http://example.com/#u> .",
+      "_:e1 <http://example.com/#t> <http://example.com/#u> .",
+    ].join("\n") + "\n";
+    const expected = [
+      "<http://example.com/#p> <http://example.com/#q> _:c14n0 .",
+      "<http://example.com/#p> <http://example.com/#r> _:c14n1 .",
+      "_:c14n0 <http://example.com/#s> <http://example.com/#u> .",
+      "_:c14n1 <http://example.com/#t> <http://example.com/#u> .",
+    ].join("\n") + "\n";
+    expect(await rdfcCanonicalize(input)).toBe(expected);
+    expect(await rdfcCanonicalize(expected)).toBe(expected);
+    expect(await rdfcCanonicalDigest(input)).toBe(sha256Hex(expected));
+    expect(await rdfcEquivalent(input, expected)).toBe(true);
+    const result = await rdfcDiff(input, expected);
+    expect(result.equivalent).toBe(true);
+    expect(result.isEquivalent()).toBe(true);
+    expect(result.differences).toEqual([]);
+  });
+
+  // W3C RDF Dataset Canonicalization 1.0 Recommendation, Section 4.4.2
+  // Example 3 ("Shared hashes"): e2 -> c14n0, e3 -> c14n1 (unique
+  // hashes), then e1 -> c14n2 and e0 -> c14n3 by N-degree hash.
+  it("canonicalizes the spec shared-hashes (N-degree) example", async () => {
+    const input = [
+      "<http://example.com/#p> <http://example.com/#q> _:e0 .",
+      "<http://example.com/#p> <http://example.com/#q> _:e1 .",
+      "_:e0 <http://example.com/#p> _:e2 .",
+      "_:e1 <http://example.com/#p> _:e3 .",
+      "_:e2 <http://example.com/#r> _:e3 .",
+    ].join("\n") + "\n";
+    const expected = [
+      "<http://example.com/#p> <http://example.com/#q> _:c14n2 .",
+      "<http://example.com/#p> <http://example.com/#q> _:c14n3 .",
+      "_:c14n0 <http://example.com/#r> _:c14n1 .",
+      "_:c14n2 <http://example.com/#p> _:c14n1 .",
+      "_:c14n3 <http://example.com/#p> _:c14n0 .",
+    ].join("\n") + "\n";
+    expect(await rdfcCanonicalize(input)).toBe(expected);
+    expect(await rdfcCanonicalDigest(input)).toBe(sha256Hex(expected));
+    expect(await rdfcEquivalent(input, expected)).toBe(true);
+  });
+
+  it("canonicalizes the spec double-circle example", async () => {
+    const input = [
+      "_:e0 <http://example.org/vocab#next> _:e1 .",
+      "_:e0 <http://example.org/vocab#prev> _:e1 .",
+      "_:e1 <http://example.org/vocab#next> _:e0 .",
+      "_:e1 <http://example.org/vocab#prev> _:e0 .",
+    ].join("\n") + "\n";
+    const expected = [
+      "_:c14n0 <http://example.org/vocab#next> _:c14n1 .",
+      "_:c14n0 <http://example.org/vocab#prev> _:c14n1 .",
+      "_:c14n1 <http://example.org/vocab#next> _:c14n0 .",
+      "_:c14n1 <http://example.org/vocab#prev> _:c14n0 .",
+    ].join("\n") + "\n";
+    expect(await rdfcCanonicalize(input)).toBe(expected);
+    expect(await rdfcCanonicalDigest(input)).toBe(sha256Hex(expected));
+  });
+
+  it("canonicalizes W3C RDFC-1.0 test-suite vectors", async () => {
+    const cases: [string, string][] = [
+      // test001: empty input.
+      ["", ""],
+      // test002: a single IRI triple.
+      [
+        "<http://example.org/test#example1> <http://example.org/vocab#p> <http://example.org/test#example2> .\n",
+        "<http://example.org/test#example1> <http://example.org/vocab#p> <http://example.org/test#example2> .\n",
+      ],
+      // test003: a single blank node becomes c14n0.
+      [
+        "_:e0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/vocab#Foo> .\n",
+        "_:c14n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/vocab#Foo> .\n",
+      ],
+      // test006: statements sort into code point order.
+      [
+        "<http://example.org/test#example> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/vocab#Foo> .\n" +
+          "<http://example.org/test#example> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/vocab#Bar> .\n",
+        "<http://example.org/test#example> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/vocab#Bar> .\n" +
+          "<http://example.org/test#example> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/vocab#Foo> .\n",
+      ],
+      // test020: blank node diamond (e2 has two incoming edges).
+      [
+        "<http://example.org/vocab#test> <http://example.org/vocab#A> _:e0 .\n" +
+          "<http://example.org/vocab#test> <http://example.org/vocab#B> _:e1 .\n" +
+          "_:e0 <http://example.org/vocab#next> _:e2 .\n" +
+          "_:e1 <http://example.org/vocab#next> _:e2 .\n",
+        "<http://example.org/vocab#test> <http://example.org/vocab#A> _:c14n2 .\n" +
+          "<http://example.org/vocab#test> <http://example.org/vocab#B> _:c14n0 .\n" +
+          "_:c14n0 <http://example.org/vocab#next> _:c14n1 .\n" +
+          "_:c14n2 <http://example.org/vocab#next> _:c14n1 .\n",
+      ],
+      // test076: duplicate quads collapse to one statement.
+      [
+        "<https://www.example.org/s> <https://www.example.org/p> <https://www.example.org/o> .\n" +
+          "<https://www.example.org/s> <https://www.example.org/p> <https://www.example.org/o> .\n",
+        "<https://www.example.org/s> <https://www.example.org/p> <https://www.example.org/o> .\n",
+      ],
+    ];
+    for (const [input, expected] of cases) {
+      expect(await rdfcCanonicalize(input)).toBe(expected);
+      expect(await rdfcCanonicalize(expected)).toBe(expected);
+      expect(await rdfcCanonicalDigest(input)).toBe(sha256Hex(expected));
+      expect(await rdfcEquivalent(input, expected)).toBe(true);
+      expect((await rdfcDiff(input, expected)).differences).toEqual([]);
+    }
+    // Empty input hashes to the SHA-256 of the empty byte string.
+    expect(await rdfcCanonicalDigest("")).toBe(
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    );
+    expect(await rdfcEquivalent("", "# nothing here\n")).toBe(true);
+  });
+
+  it("canonicalizes literals, IRIs and whitespace per Canonical N-Quads", async () => {
+    // Literal escaping to ECHAR / uppercase UCHAR, xsd:string datatype
+    // omission and language tags (Appendix A).
+    expect(
+      await rdfcCanonicalize(
+        "<urn:s> <urn:p> \"plain\" .\n" +
+          "<urn:s> <urn:p> \"plain2\"^^<http://www.w3.org/2001/XMLSchema#string> .\n" +
+          "<urn:s> <urn:p> \"tagged\"@en .\n" +
+          "<urn:s> <urn:p> \"\\u0000\\u0007\\b\\t\\n\\u000B\\f\\r\\u000E\\u001F\\u007f\" .\n",
+      ),
+    ).toBe(
+      "<urn:s> <urn:p> \"\\u0000\\u0007\\b\\t\\n\\u000B\\f\\r\\u000E\\u001F\\u007F\" .\n" +
+        "<urn:s> <urn:p> \"plain\" .\n" +
+        "<urn:s> <urn:p> \"plain2\" .\n" +
+        "<urn:s> <urn:p> \"tagged\"@en .\n",
+    );
+    // IRI escaping: characters outside the IRIREF production use
+    // uppercase UCHAR; allowed characters stay native.
+    expect(
+      await rdfcCanonicalize(
+        "<urn:ex:a\\u0020b> <urn:p> <urn:ex:\\u0065> .\n" +
+          "<urn:ex:\\u003c> <urn:p> <urn:ex:\u00e9> .\n",
+      ),
+    ).toBe(
+      "<urn:ex:\\u003C> <urn:p> <urn:ex:\u00e9> .\n" +
+        "<urn:ex:a\\u0020b> <urn:p> <urn:ex:e> .\n",
+    );
+    // Whitespace between tokens normalizes; comments, blank lines and
+    // CRLF are ignored.
+    expect(
+      await rdfcCanonicalize("# leading comment\r\n<urn:s> <urn:p> <urn:o> . # trailing\r\n\r\n# end"),
+    ).toBe("<urn:s> <urn:p> <urn:o> .\n");
+    expect(
+      await rdfcCanonicalize("<urn:s> <urn:p> \"x\" @en .\n<urn:s> <urn:p> \"y\" ^^ <urn:dt> .\n"),
+    ).toBe("<urn:s> <urn:p> \"x\"@en .\n<urn:s> <urn:p> \"y\"^^<urn:dt> .\n");
+    // A blank node used as subject, object and graph label is one node.
+    expect(await rdfcCanonicalize("_:g <urn:p> <urn:o> _:g .\n")).toBe(
+      "_:c14n0 <urn:p> <urn:o> _:c14n0 .\n",
+    );
+    // Lexical forms are preserved and rdf:langString without a language
+    // keeps its datatype IRI.
+    expect(
+      await rdfcCanonicalize(
+        "<urn:s> <urn:p> \"1\"^^<urn:int> .\n<urn:s> <urn:p> \"01\"^^<urn:int> .\n",
+      ),
+    ).toBe("<urn:s> <urn:p> \"01\"^^<urn:int> .\n<urn:s> <urn:p> \"1\"^^<urn:int> .\n");
+    expect(
+      await rdfcCanonicalize(
+        "<urn:s> <urn:p> \"x\"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#langString> .\n",
+      ),
+    ).toBe(
+      "<urn:s> <urn:p> \"x\"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#langString> .\n",
+    );
+  });
+
+  it("treats isomorphic datasets (blank node relabeling) as equivalent", async () => {
+    const first =
+      "<http://example.com/#p> <http://example.com/#q> _:e0 .\n" +
+      "<http://example.com/#p> <http://example.com/#r> _:e1 .\n" +
+      "_:e0 <http://example.com/#s> <http://example.com/#u> .\n" +
+      "_:e1 <http://example.com/#t> <http://example.com/#u> .\n";
+    const renamed =
+      "_:zz1 <http://example.com/#s> <http://example.com/#u> .\n" +
+      "_:zz2 <http://example.com/#t> <http://example.com/#u> .\n" +
+      "<http://example.com/#p> <http://example.com/#r> _:zz2 .\n" +
+      "<http://example.com/#p> <http://example.com/#q> _:zz1 .\n";
+    expect(await rdfcEquivalent(first, renamed)).toBe(true);
+    expect(await rdfcCanonicalize(first)).toBe(await rdfcCanonicalize(renamed));
+    const result = await rdfcDiff(first, renamed);
+    expect(result.equivalent).toBe(true);
+    expect(result.isEquivalent()).toBe(true);
+    expect(result.differences).toEqual([]);
+    // A second, structurally different blank node is not equivalent.
+    expect(
+      await rdfcEquivalent("_:a <urn:p> <urn:o> .\n", "_:a <urn:p> <urn:o> .\n_:b <urn:p> <urn:o> .\n"),
+    ).toBe(false);
+  });
+
+  it("reports statement-level differences grouped by graph (rdfcDiff)", async () => {
+    // Differing literals: one statement missing from the second dataset,
+    // one extra.
+    const literals = await rdfcDiff(
+      "<urn:s> <urn:p> \"a\" .\n",
+      "<urn:s> <urn:p> \"b\" .\n",
+    );
+    expect(literals.equivalent).toBe(false);
+    expect(literals.isEquivalent()).toBe(false);
+    expect(literals.differences).toEqual([
+      {
+        graph: "",
+        kind: "missing_quad",
+        message: "quad present only in the first dataset",
+        statement: "<urn:s> <urn:p> \"a\" .",
+      },
+      {
+        graph: "",
+        kind: "extra_quad",
+        message: "quad present only in the second dataset",
+        statement: "<urn:s> <urn:p> \"b\" .",
+      },
+    ]);
+    // Differences sort by graph (default graph "" first, then <urn:g>),
+    // then statement in code point order.
+    const grouped = await rdfcDiff(
+      "<urn:s> <urn:p> <urn:o> <urn:g> .\n<urn:s> <urn:p> <urn:o2> .\n",
+      "<urn:s> <urn:p> <urn:o1> .\n<urn:s> <urn:p> <urn:o3> <urn:g> .\n",
+    );
+    expect(grouped.differences).toEqual([
+      {
+        graph: "",
+        kind: "extra_quad",
+        message: "quad present only in the second dataset",
+        statement: "<urn:s> <urn:p> <urn:o1> .",
+      },
+      {
+        graph: "",
+        kind: "missing_quad",
+        message: "quad present only in the first dataset",
+        statement: "<urn:s> <urn:p> <urn:o2> .",
+      },
+      {
+        graph: "<urn:g>",
+        kind: "extra_quad",
+        message: "quad present only in the second dataset",
+        statement: "<urn:s> <urn:p> <urn:o3> <urn:g> .",
+      },
+      {
+        graph: "<urn:g>",
+        kind: "missing_quad",
+        message: "quad present only in the first dataset",
+        statement: "<urn:s> <urn:p> <urn:o> <urn:g> .",
+      },
+    ]);
+    // Empty documents compare equivalent with no differences.
+    expect(await rdfcDiff("", "")).toEqual({
+      equivalent: true,
+      differences: [],
+      isEquivalent: expect.any(Function),
+    });
+  });
+
+  it("refuses malformed N-Quads with positioned CanonError messages", async () => {
+    const cases: [string, string][] = [
+      ["<urn:s> <urn:p> <urn:o>", "expected '.' terminator"],
+      ["<urn:s> <urn:p> <urn:o> . extra", "unexpected content"],
+      ["\"lit\" <urn:p> <urn:o> .", "literal is not allowed as subject"],
+      ["<urn:s> _:p <urn:o> .", "IRI predicate"],
+      ["<urn:s> <urn:p> <urn:o> \"x\" .", "graph label"],
+      ["<urn:s> <urn:p> \"unterminated .", "unterminated string literal"],
+      ["<urn:s> <urn:p> \"bad\\q\" .", "invalid escape"],
+      ["<urn:s> <urn:p> \"\\uD800\" .", "not a Unicode scalar value"],
+      ["<urn:s> <urn:p> \"\\u12\" .", "invalid hex digit"],
+      ["<urn:s> <urn:p> <relative> .", "invalid IRI"],
+      ["<urn:s> <urn:p> <> .", "invalid IRI"],
+      ["<urn:s> <urn:p> <http://a b> .", "invalid character"],
+      ["<urn:s> <urn:p> <urn:o", "unterminated IRI"],
+      ["_: <urn:p> <urn:o> .", "blank node label"],
+      ["<urn:s> <urn:p> \"x\"@ .", "invalid language tag"],
+      ["<urn:s> <urn:p> \"x\"@en- .", "empty subtag"],
+      ["<urn:s> <urn:p> \"x\"@en^^<urn:dt> .", "unexpected character"],
+      ["<urn:s> <urn:p> \"x\"^^ .", "expected an IRI"],
+      ["<urn:s>", "expected predicate"],
+      ["<urn:s> <urn:p> <urn:o> <urn:g>", "expected '.' terminator"],
+      ["_:a.. <urn:p> <urn:o> .", "unexpected character"],
+    ];
+    for (const [input, needle] of cases) {
+      const call = rdfcCanonicalize(input);
+      await expect(call).rejects.toBeInstanceOf(CanonError);
+      await expect(call).rejects.toThrow(/N-Quads parse error/);
+      await expect(call).rejects.toThrow(`line 1, column`);
+      await expect(rdfcCanonicalize(input)).rejects.toThrow(needle);
+    }
+    // Parse errors carry the line and column of the offending token.
+    await expect(
+      rdfcCanonicalize("<urn:s> <urn:p> <urn:o> .\n<urn:s> <urn:p> <urn:o> .\nbroken line\n"),
+    ).rejects.toThrow("line 3, column 1");
+    // Every RDFC surface refuses malformed input.
+    await expect(rdfcCanonicalDigest("broken")).rejects.toBeInstanceOf(CanonError);
+    await expect(rdfcEquivalent("broken", "")).rejects.toBeInstanceOf(CanonError);
+    await expect(rdfcDiff("", "broken")).rejects.toBeInstanceOf(CanonError);
+  });
+
+  it("refuses the poison-clique dataset when the Hash N-Degree Quads budget is exhausted", async () => {
+    // W3C RDFC-1.0 test074 (NegativeEvalTest, "poison - Clique Graph"): a
+    // 10-node clique whose N-degree hashing exceeds the default work
+    // budget (the cube of the blank nodes sharing a first-degree hash).
+    const lines: string[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      for (let j = 0; j < 10; j += 1) {
+        lines.push(`_:e${i} <http:/example.com/p> _:e${j} .`);
+      }
+    }
+    const call = rdfcCanonicalize(lines.join("\n") + "\n");
+    await expect(call).rejects.toBeInstanceOf(CanonError);
+    await expect(call).rejects.toThrow(/RDFC-1\.0 error: maximum Hash N-Degree Quads iterations exceeded/);
   });
 });
