@@ -10,6 +10,8 @@ import {
   canonicalBytes,
   canonicalDigest,
   canonicalForm,
+  createCanonicalStream,
+  createDigestStream,
   diff,
   equivalent,
   init,
@@ -22,6 +24,7 @@ import {
   rubyCanonicalDigest,
   rubyCanonicalForm,
   version,
+  type CanonicalizeOptions,
   type Format,
   type Profile,
 } from "../src/index.js";
@@ -336,5 +339,118 @@ describe("patch and merge", () => {
     );
     await expect(patchApply("xml", "<doc/>", "<patch/>")).rejects.toThrow(/must have a <diff> root/);
     await expect(merge("json", "{", "{}", "{}")).rejects.toBeInstanceOf(CanonError);
+  });
+});
+
+describe("streaming digest and canonical writer", () => {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+
+  function concat(chunks: Uint8Array[]): Uint8Array {
+    const out = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0));
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return out;
+  }
+
+  async function streamDigest(format: Format, text: string, chunkSize: number): Promise<string> {
+    const stream = await createDigestStream(format);
+    const bytes = encoder.encode(text);
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      stream.update(bytes.subarray(offset, offset + chunkSize));
+    }
+    return stream.finish();
+  }
+
+  async function streamCanonical(
+    format: Format,
+    text: string,
+    chunkSize: number,
+    options: CanonicalizeOptions = {},
+  ): Promise<string> {
+    const stream = await createCanonicalStream(format, options);
+    const bytes = encoder.encode(text);
+    const chunks: Uint8Array[] = [];
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      chunks.push(stream.update(bytes.subarray(offset, offset + chunkSize)));
+    }
+    chunks.push(stream.finish());
+    return decoder.decode(concat(chunks));
+  }
+
+  it("streams the same digest as canonicalDigest across chunk boundaries", async () => {
+    const xml = '<r b="2" a="1"><a><!-- c --><b>1 &lt; 2</b></a></r>';
+    for (const chunkSize of [1, 2, 3, 7, xml.length]) {
+      expect(await streamDigest("xml", xml, chunkSize)).toBe(await canonicalDigest("xml", xml));
+    }
+    const json = '{"b":[1,2],"a":{"c":true}}';
+    for (const chunkSize of [1, 2, 5, json.length]) {
+      expect(await streamDigest("json", json, chunkSize)).toBe(await canonicalDigest("json", json));
+    }
+    const html = "<p>hi</p>";
+    expect(await streamDigest("html", html, 1)).toBe(await canonicalDigest("html", html));
+  });
+
+  it("splits multi-byte UTF-8 across chunks", async () => {
+    const xml = "<r>café — naïve 日本語 😀</r>";
+    expect(await streamDigest("xml", xml, 1)).toBe(await canonicalDigest("xml", xml));
+    expect(await streamCanonical("xml", xml, 1)).toBe(await canonicalForm("xml", xml));
+  });
+
+  it("streams the same canonical bytes as canonicalForm", async () => {
+    const xml = '<r b="2" a="1"><!-- keep --><a>1 &lt; 2</a></r>';
+    for (const chunkSize of [1, 3, xml.length]) {
+      const streamed = await streamCanonical("xml", xml, chunkSize);
+      expect(streamed).toBe(await canonicalForm("xml", xml));
+      expect(streamed).toBe(decoder.decode(await canonicalBytes("xml", xml)));
+    }
+
+    const json = '{ "b": [1, 2], "a": "héllo" }';
+    expect(await streamCanonical("json", json, 1)).toBe(await canonicalForm("json", json));
+    const html = "<p>hi</p>";
+    expect(await streamCanonical("html", html, 1)).toBe(await canonicalForm("html", html));
+  });
+
+  it("keeps XML comments only on request", async () => {
+    const xml = "<r><!-- c --><a/></r>";
+    expect(await streamCanonical("xml", xml, 1)).toBe("<r><a></a></r>");
+    expect(await streamCanonical("xml", xml, 1, { withComments: true })).toBe(
+      "<r><!-- c --><a></a></r>",
+    );
+  });
+
+  it("refuses YAML and unsupported formats at stream creation", async () => {
+    await expect(createDigestStream("yaml")).rejects.toBeInstanceOf(CanonError);
+    await expect(createDigestStream("yaml")).rejects.toThrow(/yaml is not available in the wasm bundle/);
+    await expect(createCanonicalStream("yaml")).rejects.toBeInstanceOf(CanonError);
+    await expect(createCanonicalStream("yaml")).rejects.toThrow(
+      /yaml is not available in the wasm bundle/,
+    );
+    await expect(createDigestStream("string")).rejects.toThrow(/Unsupported format/);
+    await expect(createCanonicalStream("string")).rejects.toThrow(/Unsupported format/);
+    await expect(createDigestStream("toml" as Format)).rejects.toThrow(/Unsupported format/);
+    await expect(createCanonicalStream("toml" as Format)).rejects.toThrow(/Unsupported format/);
+  });
+
+  it("refuses use after finish and malformed input with CanonError", async () => {
+    const digest = await createDigestStream("json");
+    digest.update(encoder.encode('{"a":1}'));
+    expect(digest.finish()).toMatch(/^[0-9a-f]{64}$/);
+    expect(() => digest.update(encoder.encode("{}"))).toThrow(CanonError);
+    expect(() => digest.update(encoder.encode("{}"))).toThrow(/already finished/);
+    expect(() => digest.finish()).toThrow(/already finished/);
+
+    const canonical = await createCanonicalStream("xml");
+    expect(canonical.update(encoder.encode("<r/>"))).toBeInstanceOf(Uint8Array);
+    expect(canonical.finish()).toBeInstanceOf(Uint8Array);
+    expect(() => canonical.update(encoder.encode("<r/>"))).toThrow(CanonError);
+    expect(() => canonical.finish()).toThrow(/already finished/);
+
+    const broken = await createDigestStream("xml");
+    broken.update(encoder.encode("<r>"));
+    expect(() => broken.finish()).toThrow(CanonError);
   });
 });

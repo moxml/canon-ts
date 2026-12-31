@@ -8,8 +8,10 @@ import {
   canonical_bytes as wasmCanonicalBytes,
   canonical_digest as wasmCanonicalDigest,
   canonical_form as wasmCanonicalForm,
+  CanonicalStream as wasmCanonicalStream,
   default as wasmInit,
   diff as wasmDiff,
+  DigestStream as wasmDigestStream,
   equivalent as wasmEquivalent,
   initSync,
   jcs_canonicalize as wasmJcsCanonicalize,
@@ -100,6 +102,36 @@ export interface MergeResult {
   /** True when no conflict was reported. */
   clean: boolean;
   conflicts: MergeConflict[];
+}
+
+/** The streaming SHA-256 digest state machine (`createDigestStream`):
+ * feed the document in chunks with `update`, then `finish` returns the
+ * lowercase SHA-256 hex digest of the canonical form — the same value
+ * `canonicalDigest` returns for the concatenated input, computed
+ * without holding the document. `finish` consumes the stream: calling
+ * `update` or `finish` afterwards throws a CanonError. */
+export interface DigestStream {
+  /** Feeds the next chunk of input bytes. */
+  update(chunk: Uint8Array): void;
+  /** Completes the stream and returns the lowercase SHA-256 hex digest
+   * of the canonical form. */
+  finish(): string;
+}
+
+/** The streaming canonical-form writer state machine
+ * (`createCanonicalStream`): feed the document in chunks — `update`
+ * returns the canonical bytes that chunk completed (possibly empty) —
+ * and `finish` returns the trailing bytes; the concatenation is
+ * byte-identical to `canonicalForm` for the concatenated input.
+ * `finish` consumes the stream: calling `update` or `finish` afterwards
+ * throws a CanonError. */
+export interface CanonicalStream {
+  /** Feeds the next chunk of input bytes and returns the canonical
+   * bytes it completed (possibly empty). */
+  update(chunk: Uint8Array): Uint8Array;
+  /** Completes the stream and returns the remaining canonical bytes
+   * (possibly empty). */
+  finish(): Uint8Array;
 }
 
 /** Every refusal of the contract (malformed input, unsupported format,
@@ -311,4 +343,43 @@ export async function merge(
 ): Promise<MergeResult> {
   await init();
   return wrap(() => JSON.parse(wasmMerge(format, base, ours, theirs)) as MergeResult);
+}
+
+/** Start a streaming SHA-256 digest for `format` (`xml`, `json`, `html`,
+ * `html4`, `html5`; YAML is refused in the wasm bundle). Feed the
+ * document in chunks with `update` and call `finish` for the lowercase
+ * SHA-256 hex digest of the canonical form — `canonicalDigest(format,
+ * whole)` for the concatenated input. `update` and `finish` run
+ * synchronously once the wasm module is initialized (this factory
+ * awaits `init`). */
+export async function createDigestStream(format: Format): Promise<DigestStream> {
+  await init();
+  const stream = wrap(() => new wasmDigestStream(format));
+  return {
+    update: (chunk) => wrap(() => stream.update(chunk)),
+    finish: () => wrap(() => stream.finish()),
+  };
+}
+
+/** Start a streaming canonical-form writer for `format` (options as
+ * `canonicalForm`: `withComments` keeps XML comments). Feed the
+ * document in chunks with `update` — it returns the canonical bytes
+ * the chunk completed — and call `finish` for the trailing bytes; the
+ * concatenation is byte-identical to `canonicalForm` for the
+ * concatenated input. `update` and `finish` run synchronously once the
+ * wasm module is initialized (this factory awaits `init`). */
+export async function createCanonicalStream(
+  format: Format,
+  options: CanonicalizeOptions = {},
+): Promise<CanonicalStream> {
+  await init();
+  const stream = wrap(() =>
+    options.withComments
+      ? wasmCanonicalStream.with_comments(format)
+      : new wasmCanonicalStream(format),
+  );
+  return {
+    update: (chunk) => wrap(() => stream.update(chunk)),
+    finish: () => wrap(() => stream.finish()),
+  };
 }
