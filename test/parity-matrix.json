@@ -569,6 +569,43 @@
       "summary": "RDFC-1.0 canonical N-Quads, digest, equivalence and diff"
     },
     {
+      "id": "multidoc",
+      "name": "Multi-document streams",
+      "runtimes": {
+        "python": {
+          "ref": "moxml/canon#447",
+          "status": "planned"
+        },
+        "ruby": {
+          "ref": "moxml/canon#447",
+          "status": "planned"
+        },
+        "rust": {
+          "note": "canon-rs PR #45 (moxml/canon-rs#42); the wasm face refuses YAML",
+          "ref": "moxml/canon-rs#45",
+          "status": "in_review",
+          "symbols": [
+            "JsonlOptions",
+            "jsonl_canonical_digest",
+            "jsonl_canonical_digest_with",
+            "jsonl_canonical_form",
+            "jsonl_canonical_form_with",
+            "jsonl_digests",
+            "jsonl_equivalent",
+            "yaml_multidoc_canonical_digest",
+            "yaml_multidoc_canonical_form",
+            "yaml_multidoc_digests",
+            "yaml_multidoc_equivalent"
+          ]
+        },
+        "typescript": {
+          "ref": "moxml/canon#447",
+          "status": "planned"
+        }
+      },
+      "summary": "YAML multi-document and JSON Lines canonical form, digests and equivalence"
+    },
+    {
       "id": "xmldsig",
       "name": "XMLDSig canonicalization toolkit",
       "runtimes": {
