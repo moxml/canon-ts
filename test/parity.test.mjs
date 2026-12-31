@@ -93,11 +93,10 @@ describe("cross-runtime API parity (TypeScript surface)", () => {
     expect(sorted(keys)).toEqual(sorted(entry.values));
   });
 
-  it("keeps per-dimension match options a tracked gap", () => {
+  it("matches the per-dimension match option names", () => {
     const entry = optionEntry("match_dimensions");
-    expect(entry.status).toBe("planned");
-    expect(entry.values).toBeUndefined();
-    expect(entry.ref).toMatch(/^moxml\/canon-ts#/);
+    expect(entry.status).toBe("shipped");
+    expect(sorted(interfaceKeys("MatchOptions"))).toEqual(sorted(entry.values));
   });
 
   it("does not claim a CLI or a native engine surface", () => {

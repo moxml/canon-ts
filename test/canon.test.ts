@@ -261,6 +261,55 @@ describe("structured differences", () => {
   });
 });
 
+describe("match options", () => {
+  it("overrides XML dimensions", async () => {
+    const reorderedA = '<r a="1" b="2"/>';
+    const reorderedB = '<r b="2" a="1"/>';
+    expect(await equivalent("xml", reorderedA, reorderedB, { profile: "strict", match: { attribute_order: "ignore" } })).toBe(
+      true,
+    );
+    expect(await equivalent("xml", reorderedA, reorderedB, { match: { attribute_order: "strict" } })).toBe(false);
+    const spacedA = "<r><a>x  y</a></r>";
+    const spacedB = "<r><a>x y</a></r>";
+    expect(await equivalent("xml", spacedA, spacedB, { match: { text_content: "normalize" } })).toBe(true);
+    expect(await equivalent("xml", spacedA, spacedB, { match: { text_content: "strict" } })).toBe(false);
+    const commented = "<r><!--c--><a/></r>";
+    const bare = "<r><a/></r>";
+    expect(await equivalent("xml", commented, bare, { match: { comments: "ignore" } })).toBe(true);
+    expect(await equivalent("xml", commented, bare, { match: { comments: "strict" } })).toBe(false);
+  });
+
+  it("overrides JSON key order", async () => {
+    const a = '{"a":1,"b":2}';
+    const b = '{"b":2,"a":1}';
+    expect(await equivalent("json", a, b, { match: { key_order: "ignore" } })).toBe(true);
+    expect(await equivalent("json", a, b, { match: { key_order: "strict" } })).toBe(false);
+    const result = await diff("json", a, b, { match: { key_order: "strict" } });
+    expect(result.equivalent).toBe(false);
+    expect(result.differences.length).toBeGreaterThan(0);
+  });
+
+  it("combines a profile with match overrides", async () => {
+    const result = await diff("xml", '<r a="1" b="2"/>', '<r b="2" a="1"/>', {
+      profile: "strict",
+      match: { attribute_order: "ignore" },
+    });
+    expect(result.isEquivalent()).toBe(true);
+    expect(result.profile).toBe("strict");
+    expect(result.normativeDifferences()).toEqual([]);
+    expect(result.differences.map((d) => [d.dimension, d.normative])).toEqual([["attribute_order", false]]);
+  });
+
+  it("refuses options that do not apply to the format or have invalid values", async () => {
+    await expect(equivalent("json", "{}", "{}", { match: { attribute_order: "ignore" } as never })).rejects.toThrow(
+      /unknown match option|attribute_order/,
+    );
+    await expect(diff("xml", "<r/>", "<r/>", { match: { text_content: "loose" as never } })).rejects.toThrow(
+      /text_content|strict or normalize/,
+    );
+  });
+});
+
 describe("semantic diff", () => {
   it("reports operations, differences, matches and statistics", async () => {
     const result = await semanticDiff(

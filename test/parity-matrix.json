@@ -894,9 +894,18 @@
           ]
         },
         "typescript": {
-          "note": "diff() takes profile only; semanticDiffOptions.match carries comments, attributeOrder, attributeValues, textContent and elementPosition",
-          "ref": "moxml/canon-ts#4",
-          "status": "planned"
+          "note": "MatchOptions on equivalent()/diff() options",
+          "status": "shipped",
+          "values": [
+            "attribute_order",
+            "attribute_values",
+            "canonicalize_first",
+            "comments",
+            "element_position",
+            "key_order",
+            "namespace_prefix",
+            "text_content"
+          ]
         }
       },
       "summary": "Per-dimension match option names and behaviors"

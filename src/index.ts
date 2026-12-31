@@ -15,8 +15,10 @@ import {
   cbor_equivalent as wasmCborEquivalent,
   default as wasmInit,
   diff as wasmDiff,
+  diff_options as wasmDiffOptions,
   DigestStream as wasmDigestStream,
   equivalent as wasmEquivalent,
+  equivalent_options as wasmEquivalentOptions,
   initSync,
   jcs_canonicalize as wasmJcsCanonicalize,
   merge as wasmMerge,
@@ -53,8 +55,38 @@ export interface CanonicalizeOptions {
   withComments?: boolean;
 }
 
+/** Per-dimension match option overrides applied over the profile's
+ * defaults (Ruby Canon's `match:` hash). XML and HTML take the XML
+ * dimensions; JSON takes `key_order`. Unknown keys or values for the
+ * compared format are refused with an Error. */
+export interface MatchOptions {
+  /** XML/HTML: how text content is compared. */
+  text_content?: "strict" | "normalize";
+  /** XML/HTML: how attribute values are compared. */
+  attribute_values?: "strict" | "normalize";
+  /** XML/HTML: whether attribute order matters. */
+  attribute_order?: "strict" | "ignore";
+  /** XML/HTML: whether child element position matters. */
+  element_position?: "strict" | "ignore";
+  /** XML/HTML: whether comment nodes matter. */
+  comments?: "strict" | "ignore";
+  /** XML/HTML: whether namespace prefixes are significant. */
+  namespace_prefix?: "significant" | "ignore";
+  /** XML/HTML: canonicalize both inputs before comparing. */
+  canonicalize_first?: boolean;
+  /** JSON: whether object key order matters. */
+  key_order?: "strict" | "ignore";
+}
+
 export interface CompareOptions {
   profile?: Profile;
+}
+
+/** Options for `equivalent` and `diff`: a profile plus optional
+ * per-dimension `match` overrides. */
+export interface MatchCompareOptions extends CompareOptions {
+  /** Per-dimension overrides merged over the profile's defaults. */
+  match?: MatchOptions;
 }
 
 /** One structured difference between two documents (Ruby Canon's
@@ -826,26 +858,43 @@ export async function jcsCanonicalize(content: string): Promise<string> {
 }
 
 /** True when `first` and `second` are canonically equivalent under the
- * profile (the format's default when omitted). */
+ * profile (the format's default when omitted) and optional per-dimension
+ * `match` overrides. */
 export async function equivalent(
   format: Format,
   first: string,
   second: string,
-  options: CompareOptions = {},
+  options: MatchCompareOptions = {},
 ): Promise<boolean> {
   await init();
+  if (options.match !== undefined) {
+    return wrap(() => wasmEquivalentOptions(format, first, second, compareOptionsJson(options)));
+  }
   return wrap(() => wasmEquivalent(format, first, second, options.profile ?? "default"));
 }
 
-/** The structured comparison of `first` and `second`. */
+/** The structured comparison of `first` and `second` under the profile
+ * (the format's default when omitted) and optional per-dimension `match`
+ * overrides. */
 export async function diff(
   format: Format,
   first: string,
   second: string,
-  options: CompareOptions = {},
+  options: MatchCompareOptions = {},
 ): Promise<ComparisonResult> {
   await init();
+  if (options.match !== undefined) {
+    return wrap(() =>
+      toResult(JSON.parse(wasmDiffOptions(format, first, second, compareOptionsJson(options))) as RawComparison),
+    );
+  }
   return wrap(() => toResult(JSON.parse(wasmDiff(format, first, second, options.profile ?? "default")) as RawComparison));
+}
+
+function compareOptionsJson(options: MatchCompareOptions): string {
+  const payload: { profile: Profile; match?: MatchOptions } = { profile: options.profile ?? "default" };
+  if (options.match !== undefined) payload.match = options.match;
+  return JSON.stringify(payload);
 }
 
 /** Generate the patch document taking `from` to `to`: RFC 6902 JSON
