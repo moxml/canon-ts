@@ -1,9 +1,10 @@
 // Cross-runtime canonical identity (moxml/canon-rs#6): the corpus's
-// `digests` and `patch` sections driven through the wasm bundle. Ruby,
-// Rust, Python and TypeScript must hash the same canonical bytes for
-// every case and emit/apply the same patches; this suite pins the
-// TypeScript side to the same corpus the Rust conformance suite and the
-// Ruby identity script assert.
+// `digests`, `patch` and `streaming_digests` sections driven through the
+// wasm bundle. Ruby, Rust, Python and TypeScript must hash the same
+// canonical bytes for every case, emit/apply the same patches, and
+// stream the same digests; this suite pins the TypeScript side to the
+// same corpus the Rust conformance suite and the Ruby identity script
+// assert.
 import { describe, expect, it, beforeAll } from "vitest";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -12,6 +13,7 @@ import {
   canonicalBytes,
   canonicalDigest,
   canonicalForm,
+  createDigestStream,
   init,
   mergeGenerate,
   mergePatch,
@@ -136,6 +138,47 @@ describe("canonical identity: patch", () => {
         return;
       }
       expect(JSON.parse(await mergeGenerate(c.format, c.from, c.to))).toEqual(c.patch);
+    });
+  }
+});
+
+describe("canonical identity: streaming digests", () => {
+  const rows = corpus.streaming_digests ?? {};
+  const encoder = new TextEncoder();
+
+  it("the corpus carries the cross-runtime streaming digests section", () => {
+    expect(Object.keys(rows).length).toBeGreaterThanOrEqual(60);
+  });
+
+  // Feed `bytes` to a fresh DigestStream, chunk sizes cycling through
+  // `chunkSizes`, and return the finished digest.
+  async function streamDigest(format, bytes, chunkSizes) {
+    const stream = await createDigestStream(format);
+    let offset = 0;
+    let index = 0;
+    while (offset < bytes.length) {
+      const size = chunkSizes[index % chunkSizes.length];
+      stream.update(bytes.subarray(offset, offset + size));
+      offset += size;
+      index += 1;
+    }
+    return stream.finish();
+  }
+
+  for (const [name, c] of Object.entries(rows)) {
+    it(`streams ${name} identically`, async () => {
+      if (c.format === "yaml") {
+        await expect(createDigestStream(c.format)).rejects.toThrow(YAML_REFUSAL);
+        return;
+      }
+      const bytes = encoder.encode(c.input);
+      // The whole document in one chunk; byte-by-byte (every UTF-8 byte
+      // boundary, splitting multi-byte code points and tokens); fixed
+      // 2-byte chunks; and irregular boundaries.
+      expect(await streamDigest(c.format, bytes, [Math.max(bytes.length, 1)])).toBe(c.digest);
+      expect(await streamDigest(c.format, bytes, [1])).toBe(c.digest);
+      expect(await streamDigest(c.format, bytes, [2])).toBe(c.digest);
+      expect(await streamDigest(c.format, bytes, [3, 5, 1, 7])).toBe(c.digest);
     });
   }
 });

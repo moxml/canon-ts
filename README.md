@@ -31,7 +31,8 @@ import {
   canonicalForm, canonicalBytes, canonicalDigest,
   rubyCanonicalForm, rubyCanonicalDigest, jcsCanonicalize,
   equivalent, diff, patchGenerate, patchApply,
-  mergePatch, mergeGenerate, merge, CanonError,
+  mergePatch, mergeGenerate, merge,
+  createDigestStream, createCanonicalStream, CanonError,
 } from "canon-ts";
 
 // Canonical forms
@@ -85,6 +86,23 @@ m.merged;                          // {"a":2}   (ours wins on conflict)
 m.clean;                           // false
 m.conflicts;                       // [{ path: "/a", reason: "value", base: 1, ours: 2, theirs: 3 }]
 
+// Streaming: hash or canonicalize a document chunk by chunk without
+// holding it whole
+const digest = await createDigestStream("xml");
+digest.update(new TextEncoder().encode('<r b="2" '));
+digest.update(new TextEncoder().encode('a="1"/>'));
+digest.finish();                   // c26e858d13007de4510422bd23a80bd7fd6bababd661a242586896ab2fae7023
+
+const writer = await createCanonicalStream("xml");
+const chunks = [
+  writer.update(new TextEncoder().encode('<r b="2" ')),
+  writer.update(new TextEncoder().encode('a="1"/>')),
+  writer.finish(),
+];
+// the chunks concatenated decode to <r a="1" b="2"></r> — byte-identical
+// to canonicalForm("xml", '<r b="2" a="1"/>')
+const writerWithComments = await createCanonicalStream("xml", { withComments: true });
+
 // Refusals are CanonError (extends Error) carrying the contract's message
 try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonError; }
 ```
@@ -98,6 +116,20 @@ try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonEr
 - `canonicalBytes(format, content)` — `Uint8Array`.
 - `canonicalDigest(format, content)` — lowercase SHA-256 hex of the canonical
   form.
+- `createDigestStream(format)` — `DigestStream`: feed the document in
+  `Uint8Array` chunks with `update(chunk)` and call `finish()` for the
+  lowercase SHA-256 hex digest of the canonical form —
+  `canonicalDigest(format, whole)` for the concatenated input, computed
+  without holding the document. The stream is a chunk-fed state machine
+  (`finish` consumes it: calling `update` or `finish` afterwards throws a
+  `CanonError`); `update` and `finish` run synchronously once the wasm
+  module is initialized (the factory awaits `init`).
+- `createCanonicalStream(format, { withComments })` — `CanonicalStream`:
+  feed the document in `Uint8Array` chunks with `update(chunk)` — it
+  returns the canonical bytes that chunk completed (possibly empty) — and
+  call `finish()` for the trailing bytes; the concatenation is
+  byte-identical to `canonicalForm(format, whole)`. `withComments` keeps
+  XML comments, as in `canonicalForm`.
 - `rubyCanonicalForm(format, content)` / `rubyCanonicalDigest(format, content)`
   — exact `Canon.format` / `Canon.digest` parity (JSON: Ruby's sorted pretty
   formatter).
@@ -140,9 +172,9 @@ try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonEr
 **YAML is refused in the wasm bundle**: the yeptris YAML engine has no
 freestanding wasm build (its browser build needs Emscripten's libc, which
 collides with leptris's wasm libc shim in one module), so every YAML
-surface — canonical forms, digests, comparison, structured diffs, patches
-and merges — throws `CanonError: Unsupported format: yaml is not available
-in the wasm bundle …`. XML, HTML and JSON are complete.
+surface — canonical forms, digests, streams, comparison, structured
+diffs, patches and merges — throws `CanonError: Unsupported format: yaml
+is not available in the wasm bundle …`. XML, HTML and JSON are complete.
 
 ## Conformance
 
@@ -153,12 +185,17 @@ formatter vectors, digest stability pins, equivalence across every
 profile, structured diffs, the HTML canonical forms and equivalence
 rows, and the pinned YAML refusals — plus unit tests for the
 `patchGenerate`, `patchApply`, `mergePatch`, `mergeGenerate` and `merge`
-wrappers (round trips, the structural merge result shape, error paths).
-`test/identity.test.mjs` is the cross-runtime identity gate: it pins the
-TypeScript side of the corpus's `digests` and `patch` sections (every
-RFC 6902 generation and application row, RFC 5261 XML diff row and
-RFC 7396 merge patch row) to the same answers the Ruby gem and the Rust
-crate assert. The corpus is fetched at the canon-rs release pin
+wrappers (round trips, the structural merge result shape, error paths)
+and for the streaming `createDigestStream` / `createCanonicalStream`
+state machines (chunked parity with `canonicalDigest` / `canonicalForm`,
+`withComments`, multi-byte UTF-8 across chunk boundaries, use-after-finish
+and malformed-input refusals). `test/identity.test.mjs` is the
+cross-runtime identity gate: it pins the TypeScript side of the corpus's
+`digests`, `patch` and `streaming_digests` sections (every RFC 6902
+generation and application row, RFC 5261 XML diff row and RFC 7396 merge
+patch row, and every streaming digest row at whole-document, byte-by-byte
+and irregular chunk boundaries) to the same answers the Ruby gem and the
+Rust crate assert. The corpus is fetched at the canon-rs release pin
 (`scripts/fetch-wasm.sh`), which is also the release whose
 `canon-wasm-<version>.tgz` bundle is vendored.
 
