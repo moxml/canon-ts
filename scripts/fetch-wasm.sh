@@ -12,15 +12,15 @@
 # The pins live here (one line each) so a canon-rs bump is a one-line diff.
 set -euo pipefail
 
-CANON_RS_RELEASE="${CANON_RS_RELEASE:-v0.1.8}"
-CANON_RS_CORPUS_REF="${CANON_RS_CORPUS_REF:-a3671d43e01bdc6d98051ae1b86c219024e2d339}"
+CANON_RS_RELEASE="${CANON_RS_RELEASE:-v0.1.9}"
+CANON_RS_CORPUS_REF="${CANON_RS_CORPUS_REF:-7692eb2107f5feb894a3db5627392decbbcd72f5}"
 # sha256 of each pinned download. A release bump changes these too; an
 # override of a *_RELEASE variable needs the matching *_SHA256 override.
 # CANON_WASM_URL points at a locally built bundle (wasm-pack in canon-rs)
 # before the release asset exists.
 CANON_WASM_URL="${CANON_WASM_URL:-https://github.com/moxml/canon-rs/releases/download/${CANON_RS_RELEASE}/canon-wasm-${CANON_RS_RELEASE#v}.tgz}"
-CANON_WASM_SHA256="${CANON_WASM_SHA256:-15b9c4421b93dc22b1652ec836533ed826fe163a605ddb754ffc43043b6551e7}"
-CONFORMANCE_SHA256="${CONFORMANCE_SHA256:-057456a0319c405f5762f36bee61373f5a030322b2344fb9d63b4366fce338aa}"
+CANON_WASM_SHA256="${CANON_WASM_SHA256:-c3543fb593cd29f761a761bfba2154cf2e3f05f42eac8369ef4ed2216cefd117}"
+CONFORMANCE_SHA256="${CONFORMANCE_SHA256:-67c56303ab39bd8a4682be4862682d0811600aba4ab928aef92ed8cd0f956861}"
 HTML_SHA256="${HTML_SHA256:-6fcdac4fe3474aade1d07120297a741c833c211f6e8611234f42b4187cf067b5}"
 
 sha256_of() {
