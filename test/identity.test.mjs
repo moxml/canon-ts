@@ -1,10 +1,11 @@
 // Cross-runtime canonical identity (moxml/canon-rs#6): the corpus's
-// `digests`, `patch` and `streaming_digests` sections driven through the
-// wasm bundle. Ruby, Rust, Python and TypeScript must hash the same
-// canonical bytes for every case, emit/apply the same patches, and
-// stream the same digests; this suite pins the TypeScript side to the
-// same corpus the Rust conformance suite and the Ruby identity script
-// assert.
+// `digests`, `patch`, `streaming_digests` and `semantic_diff` sections
+// driven through the wasm bundle. Ruby, Rust, Python and TypeScript
+// must hash the same canonical bytes for every case, emit/apply the
+// same patches, stream the same digests and derive the same semantic
+// operations, differences and matches; this suite pins the TypeScript
+// side to the same corpus the Rust conformance suite and the Ruby
+// identity script assert.
 import { describe, expect, it, beforeAll } from "vitest";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -21,6 +22,8 @@ import {
   patchGenerate,
   rubyCanonicalDigest,
   rubyCanonicalForm,
+  semanticDiffOptions,
+  semanticEquivalent,
 } from "../src/index";
 
 const data = new URL("./data/", import.meta.url);
@@ -179,6 +182,81 @@ describe("canonical identity: streaming digests", () => {
       expect(await streamDigest(c.format, bytes, [1])).toBe(c.digest);
       expect(await streamDigest(c.format, bytes, [2])).toBe(c.digest);
       expect(await streamDigest(c.format, bytes, [3, 5, 1, 7])).toBe(c.digest);
+    });
+  }
+});
+
+describe("canonical identity: semantic diff", () => {
+  const rows = corpus.semantic_diff ?? {};
+
+  it("the corpus carries the cross-runtime semantic diff section", () => {
+    expect(Object.keys(rows).length).toBeGreaterThanOrEqual(40);
+  });
+
+  // The corpus spells the XML dimension overrides snake_case; the
+  // typed wrapper takes camelCase option names.
+  const matchOptions = (match) => {
+    if (!match) return undefined;
+    const options = {};
+    if (match.comments !== undefined) options.comments = match.comments;
+    if (match.attribute_order !== undefined) options.attributeOrder = match.attribute_order;
+    if (match.attribute_values !== undefined) options.attributeValues = match.attribute_values;
+    if (match.text_content !== undefined) options.textContent = match.text_content;
+    if (match.element_position !== undefined) options.elementPosition = match.element_position;
+    return options;
+  };
+
+  // The wrapper projects the JSON face's snake_case keys to camelCase;
+  // project the corpus expectation the same way for comparison.
+  const camelize = (value) => {
+    if (Array.isArray(value)) return value.map(camelize);
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, entry]) => [
+          key.replace(/_+([a-z0-9])/g, (_, chr) => chr.toUpperCase()),
+          camelize(entry),
+        ]),
+      );
+    }
+    return value;
+  };
+
+  // The Rust conformance suite compares matches as a sorted set (the
+  // pair order comes from the matcher's insertion order).
+  const byPair = (left, right) => {
+    for (const key of ["a", "b"]) {
+      if (left[key] < right[key]) return -1;
+      if (left[key] > right[key]) return 1;
+    }
+    return 0;
+  };
+  const sortedMatches = (matches) => [...matches].sort(byPair);
+
+  for (const [name, c] of Object.entries(rows)) {
+    it(`re-derives ${name}`, async () => {
+      const options = { profile: c.profile ?? "default" };
+      const match = matchOptions(c.match);
+      if (match) options.match = match;
+      if (c.format === "yaml") {
+        await expect(semanticDiffOptions(c.format, c.a, c.b, options)).rejects.toThrow(YAML_REFUSAL);
+        await expect(semanticEquivalent(c.format, c.a, c.b, { profile: options.profile })).rejects.toThrow(
+          YAML_REFUSAL,
+        );
+        return;
+      }
+      const result = await semanticDiffOptions(c.format, c.a, c.b, options);
+      const actual = JSON.parse(JSON.stringify(result));
+      expect(actual.algorithm).toBe("semantic");
+      expect(actual.equivalent).toBe(c.equivalent);
+      expect(actual.operations).toEqual(camelize(c.operations));
+      expect(actual.differences).toEqual(camelize(c.differences));
+      expect(sortedMatches(actual.matches)).toEqual(sortedMatches(camelize(c.matches)));
+      expect(actual.statistics).toEqual(camelize(c.statistics));
+      if (!match) {
+        expect(
+          await semanticEquivalent(c.format, c.a, c.b, { profile: options.profile }),
+        ).toBe(c.equivalent);
+      }
     });
   }
 });

@@ -22,6 +22,9 @@ import {
   patch_generate as wasmPatchGenerate,
   ruby_canonical_digest as wasmRubyCanonicalDigest,
   ruby_canonical_form as wasmRubyCanonicalForm,
+  semantic_diff as wasmSemanticDiff,
+  semantic_diff_options as wasmSemanticDiffOptions,
+  semantic_equivalent as wasmSemanticEquivalent,
   version as wasmVersion,
   type InitInput,
   type InitOutput,
@@ -102,6 +105,197 @@ export interface MergeResult {
   /** True when no conflict was reported. */
   clean: boolean;
   conflicts: MergeConflict[];
+}
+
+/** One node summarized in a semantic operation (`TreeNode` projection:
+ * label, value, attributes and the one-based sibling `path`). */
+export interface SemanticNode {
+  label: string;
+  value: string | null;
+  attributes: Record<string, string>;
+  path: string;
+}
+
+/** A label change (`old` → `new`). */
+export interface SemanticLabelChange {
+  old: string;
+  new: string;
+}
+
+/** A value change (`old` → `new`; `null` when that side carries no
+ * value). */
+export interface SemanticValueChange {
+  old: string | null;
+  new: string | null;
+}
+
+/** An attribute map change. */
+export interface SemanticAttributeChange {
+  old: Record<string, string>;
+  new: Record<string, string>;
+}
+
+/** An attribute order change (attribute names in document order). */
+export interface SemanticAttributeOrderChange {
+  old: string[];
+  new: string[];
+}
+
+/** The aspects changed by a semantic `update` operation; only the
+ * changed aspects appear. */
+export interface SemanticChanges {
+  label?: SemanticLabelChange;
+  value?: SemanticValueChange;
+  attributes?: SemanticAttributeChange;
+  attributeOrder?: SemanticAttributeOrderChange;
+}
+
+/** The eight semantic operation types (Ruby `Operation::TYPES`). */
+export type SemanticOperationType =
+  | "insert"
+  | "delete"
+  | "update"
+  | "move"
+  | "merge"
+  | "split"
+  | "upgrade"
+  | "downgrade";
+
+/** One semantic tree operation. Which fields appear depends on `type`:
+ * `insert`/`delete` carry `node`, `parent`, `position`, `path` and
+ * `content`; `update` carries `node1`, `node2`, `changes`, `path`,
+ * `oldContent` and `newContent`; `move` carries `node1`, `node2`,
+ * `oldParent`, `newParent`, `oldPosition`, `newPosition`, `oldPath`
+ * and `newPath`; `merge` carries `sourceNodes`, `targetNode` and
+ * `mergedFrom`; `split` carries `sourceNode`, `targetNodes` and
+ * `splitInto`; `upgrade`/`downgrade` carry `node1`, `node2`,
+ * `fromDepth`, `toDepth`, `promotedBy` and `demotedBy`. */
+export interface SemanticOperation {
+  type: SemanticOperationType;
+  node?: SemanticNode;
+  parent?: SemanticNode;
+  position?: number;
+  path?: string;
+  content?: string;
+  node1?: SemanticNode;
+  node2?: SemanticNode;
+  changes?: SemanticChanges;
+  oldContent?: string;
+  newContent?: string;
+  oldParent?: SemanticNode;
+  newParent?: SemanticNode;
+  oldPosition?: number;
+  newPosition?: number;
+  oldPath?: string;
+  newPath?: string;
+  sourceNodes?: SemanticNode[];
+  targetNode?: SemanticNode;
+  mergedFrom?: string[];
+  sourceNode?: SemanticNode;
+  targetNodes?: SemanticNode[];
+  splitInto?: string[];
+  fromDepth?: number;
+  toDepth?: number;
+  promotedBy?: number;
+  demotedBy?: number;
+}
+
+/** One difference produced by the semantic algorithm (Ruby `DiffNode`
+ * serializable surface). `attributesBefore`/`attributesAfter` are
+ * `null` when that side is absent. */
+export interface SemanticDifference {
+  path: string | null;
+  dimension: string;
+  reason: string;
+  normative: boolean;
+  serializedBefore: string | null;
+  serializedAfter: string | null;
+  attributesBefore: Record<string, string> | null;
+  attributesAfter: Record<string, string> | null;
+}
+
+/** Matching statistics of a semantic diff (the Ruby
+ * `tree_diff_statistics` keys). */
+export interface SemanticStatistics {
+  tree1Nodes: number;
+  tree2Nodes: number;
+  hashMatches: number;
+  similarityMatches: number;
+  propagationMatches: number;
+  totalMatches: number;
+  matchRatioTree1: number;
+  matchRatioTree2: number;
+  phasesExecuted: string[];
+}
+
+/** One matched node pair (paths use the one-based `TreeNode#xpath`
+ * shape). */
+export interface SemanticMatch {
+  a: string;
+  b: string;
+  aLabel: string;
+  bLabel: string;
+}
+
+/** canon-rs's extra matcher phase counters (kept out of the Ruby
+ * `statistics` object). */
+export interface SemanticMatcherStatistics {
+  keyedMatches: number;
+  lcsMatches: number;
+  moveMatches: number;
+  renameMatches: number;
+}
+
+/** The result of the semantic tree diff (`semanticDiff`,
+ * `semanticDiffOptions`). */
+export interface SemanticDiffResult {
+  format: Format;
+  algorithm: "semantic";
+  profile: Profile;
+  profileDefinition: string | null;
+  /** True when no normative difference exists. */
+  equivalent: boolean;
+  summary: string;
+  differences: SemanticDifference[];
+  operations: SemanticOperation[];
+  statistics: SemanticStatistics;
+  matches: SemanticMatch[];
+  matcher: SemanticMatcherStatistics;
+  isEquivalent(): boolean;
+  /** The differences that affect equivalence. */
+  normativeDifferences(): SemanticDifference[];
+  /** The differences tracked but excluded from equivalence. */
+  informativeDifferences(): SemanticDifference[];
+}
+
+/** Custom match-option overrides for XML/HTML semantic comparison (the
+ * profile's dimension behaviors; the corpus `match` object). */
+export interface SemanticMatchOptions {
+  comments?: "strict" | "ignore";
+  attributeOrder?: "strict" | "ignore";
+  attributeValues?: "strict" | "normalize";
+  textContent?: "strict" | "normalize";
+  elementPosition?: "strict" | "ignore";
+}
+
+/** Options of the semantic tree diff. `profile` selects the match
+ * profile; `similarityThreshold`, `hashMatching`,
+ * `similarityMatching`, `propagation`, `matchBy` (an XML/HTML attribute
+ * name such as `"id"` or `"@id"`, or a JSON/YAML field path such as
+ * `"metadata.name"`), `renameDetection`, `renameThreshold`,
+ * `moveMatching`, `maxNodeCount` and `match` are the typed spellings of
+ * the bundle's snake_case JSON options keys. */
+export interface SemanticDiffOptions extends CompareOptions {
+  similarityThreshold?: number;
+  hashMatching?: boolean;
+  similarityMatching?: boolean;
+  propagation?: boolean;
+  matchBy?: string;
+  renameDetection?: boolean;
+  renameThreshold?: number;
+  moveMatching?: boolean;
+  maxNodeCount?: number;
+  match?: SemanticMatchOptions;
 }
 
 /** The streaming SHA-256 digest state machine (`createDigestStream`):
@@ -193,6 +387,251 @@ function toResult(raw: RawComparison): ComparisonResult {
     normativeDifferences: () => differences.filter((d) => d.normative),
     informativeDifferences: () => differences.filter((d) => !d.normative),
   };
+}
+
+interface RawSemanticNode {
+  label: string;
+  value: string | null;
+  attributes: Record<string, string>;
+  path: string;
+}
+
+interface RawSemanticChanges {
+  label?: { old: string; new: string };
+  value?: { old: string | null; new: string | null };
+  attributes?: { old: Record<string, string>; new: Record<string, string> };
+  attribute_order?: { old: string[]; new: string[] };
+}
+
+interface RawSemanticOperation {
+  type: SemanticOperationType;
+  node?: RawSemanticNode;
+  parent?: RawSemanticNode;
+  position?: number;
+  path?: string;
+  content?: string;
+  node1?: RawSemanticNode;
+  node2?: RawSemanticNode;
+  changes?: RawSemanticChanges;
+  old_content?: string;
+  new_content?: string;
+  old_parent?: RawSemanticNode;
+  new_parent?: RawSemanticNode;
+  old_position?: number;
+  new_position?: number;
+  old_path?: string;
+  new_path?: string;
+  source_nodes?: RawSemanticNode[];
+  target_node?: RawSemanticNode;
+  merged_from?: string[];
+  source_node?: RawSemanticNode;
+  target_nodes?: RawSemanticNode[];
+  split_into?: string[];
+  from_depth?: number;
+  to_depth?: number;
+  promoted_by?: number;
+  demoted_by?: number;
+}
+
+interface RawSemanticDifference {
+  path: string | null;
+  dimension: string;
+  reason: string;
+  normative: boolean;
+  serialized_before: string | null;
+  serialized_after: string | null;
+  attributes_before: Record<string, string> | null;
+  attributes_after: Record<string, string> | null;
+}
+
+interface RawSemanticStatistics {
+  tree1_nodes: number;
+  tree2_nodes: number;
+  hash_matches: number;
+  similarity_matches: number;
+  propagation_matches: number;
+  total_matches: number;
+  match_ratio_tree1: number;
+  match_ratio_tree2: number;
+  phases_executed: string[];
+}
+
+interface RawSemanticMatch {
+  a: string;
+  b: string;
+  a_label: string;
+  b_label: string;
+}
+
+interface RawSemanticMatcher {
+  keyed_matches: number;
+  lcs_matches: number;
+  move_matches: number;
+  rename_matches: number;
+}
+
+interface RawSemanticResult {
+  format: string;
+  algorithm: string;
+  profile: string;
+  profile_definition: string | null;
+  equivalent: boolean;
+  summary: string;
+  differences: RawSemanticDifference[];
+  operations: RawSemanticOperation[];
+  statistics: RawSemanticStatistics;
+  matches: RawSemanticMatch[];
+  matcher: RawSemanticMatcher;
+}
+
+function toSemanticNode(raw: RawSemanticNode): SemanticNode {
+  return { label: raw.label, value: raw.value, attributes: raw.attributes, path: raw.path };
+}
+
+function toSemanticChanges(raw: RawSemanticChanges): SemanticChanges {
+  const changes: SemanticChanges = {};
+  if (raw.label !== undefined) changes.label = { old: raw.label.old, new: raw.label.new };
+  if (raw.value !== undefined) changes.value = { old: raw.value.old, new: raw.value.new };
+  if (raw.attributes !== undefined) {
+    changes.attributes = { old: raw.attributes.old, new: raw.attributes.new };
+  }
+  if (raw.attribute_order !== undefined) {
+    changes.attributeOrder = { old: raw.attribute_order.old, new: raw.attribute_order.new };
+  }
+  return changes;
+}
+
+function toSemanticOperation(raw: RawSemanticOperation): SemanticOperation {
+  const operation: SemanticOperation = { type: raw.type };
+  if (raw.node !== undefined) operation.node = toSemanticNode(raw.node);
+  if (raw.parent !== undefined) operation.parent = toSemanticNode(raw.parent);
+  if (raw.position !== undefined) operation.position = raw.position;
+  if (raw.path !== undefined) operation.path = raw.path;
+  if (raw.content !== undefined) operation.content = raw.content;
+  if (raw.node1 !== undefined) operation.node1 = toSemanticNode(raw.node1);
+  if (raw.node2 !== undefined) operation.node2 = toSemanticNode(raw.node2);
+  if (raw.changes !== undefined) operation.changes = toSemanticChanges(raw.changes);
+  if (raw.old_content !== undefined) operation.oldContent = raw.old_content;
+  if (raw.new_content !== undefined) operation.newContent = raw.new_content;
+  if (raw.old_parent !== undefined) operation.oldParent = toSemanticNode(raw.old_parent);
+  if (raw.new_parent !== undefined) operation.newParent = toSemanticNode(raw.new_parent);
+  if (raw.old_position !== undefined) operation.oldPosition = raw.old_position;
+  if (raw.new_position !== undefined) operation.newPosition = raw.new_position;
+  if (raw.old_path !== undefined) operation.oldPath = raw.old_path;
+  if (raw.new_path !== undefined) operation.newPath = raw.new_path;
+  if (raw.source_nodes !== undefined) operation.sourceNodes = raw.source_nodes.map(toSemanticNode);
+  if (raw.target_node !== undefined) operation.targetNode = toSemanticNode(raw.target_node);
+  if (raw.merged_from !== undefined) operation.mergedFrom = raw.merged_from;
+  if (raw.source_node !== undefined) operation.sourceNode = toSemanticNode(raw.source_node);
+  if (raw.target_nodes !== undefined) operation.targetNodes = raw.target_nodes.map(toSemanticNode);
+  if (raw.split_into !== undefined) operation.splitInto = raw.split_into;
+  if (raw.from_depth !== undefined) operation.fromDepth = raw.from_depth;
+  if (raw.to_depth !== undefined) operation.toDepth = raw.to_depth;
+  if (raw.promoted_by !== undefined) operation.promotedBy = raw.promoted_by;
+  if (raw.demoted_by !== undefined) operation.demotedBy = raw.demoted_by;
+  return operation;
+}
+
+function toSemanticDifference(raw: RawSemanticDifference): SemanticDifference {
+  return {
+    path: raw.path,
+    dimension: raw.dimension,
+    reason: raw.reason,
+    normative: raw.normative,
+    serializedBefore: raw.serialized_before,
+    serializedAfter: raw.serialized_after,
+    attributesBefore: raw.attributes_before,
+    attributesAfter: raw.attributes_after,
+  };
+}
+
+function toSemanticResult(raw: RawSemanticResult): SemanticDiffResult {
+  const differences = raw.differences.map(toSemanticDifference);
+  return {
+    format: raw.format as Format,
+    algorithm: raw.algorithm as "semantic",
+    profile: raw.profile as Profile,
+    profileDefinition: raw.profile_definition,
+    equivalent: raw.equivalent,
+    summary: raw.summary,
+    differences,
+    operations: raw.operations.map(toSemanticOperation),
+    statistics: {
+      tree1Nodes: raw.statistics.tree1_nodes,
+      tree2Nodes: raw.statistics.tree2_nodes,
+      hashMatches: raw.statistics.hash_matches,
+      similarityMatches: raw.statistics.similarity_matches,
+      propagationMatches: raw.statistics.propagation_matches,
+      totalMatches: raw.statistics.total_matches,
+      matchRatioTree1: raw.statistics.match_ratio_tree1,
+      matchRatioTree2: raw.statistics.match_ratio_tree2,
+      phasesExecuted: raw.statistics.phases_executed,
+    },
+    matches: raw.matches.map((match) => ({
+      a: match.a,
+      b: match.b,
+      aLabel: match.a_label,
+      bLabel: match.b_label,
+    })),
+    matcher: {
+      keyedMatches: raw.matcher.keyed_matches,
+      lcsMatches: raw.matcher.lcs_matches,
+      moveMatches: raw.matcher.move_matches,
+      renameMatches: raw.matcher.rename_matches,
+    },
+    isEquivalent: () => raw.equivalent,
+    normativeDifferences: () => differences.filter((d) => d.normative),
+    informativeDifferences: () => differences.filter((d) => !d.normative),
+  };
+}
+
+const semanticExtendedOptionKeys: (keyof SemanticDiffOptions)[] = [
+  "similarityThreshold",
+  "hashMatching",
+  "similarityMatching",
+  "propagation",
+  "matchBy",
+  "renameDetection",
+  "renameThreshold",
+  "moveMatching",
+  "maxNodeCount",
+  "match",
+];
+
+function semanticOptionsJson(options: SemanticDiffOptions): string {
+  const payload: Record<string, unknown> = {};
+  if (options.profile !== undefined) payload.profile = options.profile;
+  if (options.similarityThreshold !== undefined) {
+    payload.similarity_threshold = options.similarityThreshold;
+  }
+  if (options.hashMatching !== undefined) payload.hash_matching = options.hashMatching;
+  if (options.similarityMatching !== undefined) {
+    payload.similarity_matching = options.similarityMatching;
+  }
+  if (options.propagation !== undefined) payload.propagation = options.propagation;
+  if (options.matchBy !== undefined) payload.match_by = options.matchBy;
+  if (options.renameDetection !== undefined) payload.rename_detection = options.renameDetection;
+  if (options.renameThreshold !== undefined) payload.rename_threshold = options.renameThreshold;
+  if (options.moveMatching !== undefined) payload.move_matching = options.moveMatching;
+  if (options.maxNodeCount !== undefined) payload.max_node_count = options.maxNodeCount;
+  if (options.match !== undefined) {
+    const match: Record<string, string> = {};
+    if (options.match.comments !== undefined) match.comments = options.match.comments;
+    if (options.match.attributeOrder !== undefined) {
+      match.attribute_order = options.match.attributeOrder;
+    }
+    if (options.match.attributeValues !== undefined) {
+      match.attribute_values = options.match.attributeValues;
+    }
+    if (options.match.textContent !== undefined) {
+      match.text_content = options.match.textContent;
+    }
+    if (options.match.elementPosition !== undefined) {
+      match.element_position = options.match.elementPosition;
+    }
+    payload.match = match;
+  }
+  return JSON.stringify(payload);
 }
 
 let initPromise: Promise<InitOutput> | null = null;
@@ -343,6 +782,65 @@ export async function merge(
 ): Promise<MergeResult> {
   await init();
   return wrap(() => JSON.parse(wasmMerge(format, base, ours, theirs)) as MergeResult);
+}
+
+/** True when `first` and `second` are semantically equivalent under
+ * `profile` (the format's default when omitted) — the semantic tree
+ * matching algorithm (`semanticDiff`), not the canonical-form
+ * comparison `equivalent` performs. */
+export async function semanticEquivalent(
+  format: Format,
+  first: string,
+  second: string,
+  options: CompareOptions = {},
+): Promise<boolean> {
+  await init();
+  return wrap(() => wasmSemanticEquivalent(format, first, second, options.profile ?? "default"));
+}
+
+/** The semantic tree diff of `first` and `second`: the Ruby Canon
+ * semantic algorithm (signature-based tree matching) reporting the
+ * insert/delete/update/move operations, their DiffNodes, node matches
+ * and matching statistics. Options beyond `profile` route through
+ * `semanticDiffOptions`. `format` supports `xml`, `json` and
+ * `html`/`html4`/`html5`; YAML is refused in the wasm bundle. */
+export async function semanticDiff(
+  format: Format,
+  first: string,
+  second: string,
+  options: SemanticDiffOptions = {},
+): Promise<SemanticDiffResult> {
+  await init();
+  if (semanticExtendedOptionKeys.every((key) => options[key] === undefined)) {
+    return wrap(() =>
+      toSemanticResult(
+        JSON.parse(
+          wasmSemanticDiff(format, first, second, options.profile ?? "default"),
+        ) as RawSemanticResult,
+      ),
+    );
+  }
+  return semanticDiffOptions(format, first, second, options);
+}
+
+/** The semantic tree diff with the full typed options object: every
+ * `SemanticDiffOptions` field, including the XML/HTML `match` dimension
+ * overrides, `matchBy` keyed matching and the opt-in `moveMatching` /
+ * `renameDetection` phases, sent to the bundle's options JSON face. */
+export async function semanticDiffOptions(
+  format: Format,
+  first: string,
+  second: string,
+  options: SemanticDiffOptions = {},
+): Promise<SemanticDiffResult> {
+  await init();
+  return wrap(() =>
+    toSemanticResult(
+      JSON.parse(
+        wasmSemanticDiffOptions(format, first, second, semanticOptionsJson(options)),
+      ) as RawSemanticResult,
+    ),
+  );
 }
 
 /** Start a streaming SHA-256 digest for `format` (`xml`, `json`, `html`,

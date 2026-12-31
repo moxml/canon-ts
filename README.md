@@ -30,7 +30,8 @@ Node 18+ (ESM), or any browser bundler that can resolve a `.wasm` asset.
 import {
   canonicalForm, canonicalBytes, canonicalDigest,
   rubyCanonicalForm, rubyCanonicalDigest, jcsCanonicalize,
-  equivalent, diff, patchGenerate, patchApply,
+  equivalent, diff, semanticDiff, semanticDiffOptions, semanticEquivalent,
+  patchGenerate, patchApply,
   mergePatch, mergeGenerate, merge,
   createDigestStream, createCanonicalStream, CanonError,
 } from "canon-ts";
@@ -68,6 +69,31 @@ for (const d of result.differences) {
 }
 result.normativeDifferences();     // the differences that affect equivalence
 result.informativeDifferences();   // tracked, but excluded from equivalence
+
+// Semantic tree diff: operations, differences, node matches and statistics
+const semantic = await semanticDiff(
+  "xml",
+  "<root><child>old</child></root>",
+  "<root><child>new</child></root>",
+);
+semantic.algorithm;                // "semantic"
+semantic.equivalent;               // false
+semantic.operations[0].type;       // "update"
+semantic.operations[0].changes;    // { value: { old: "old", new: "new" } }
+semantic.statistics.totalMatches;  // 3
+semantic.matches[0];               // { a: "/root", b: "/root", aLabel: "root", bLabel: "root" }
+
+// Opt-in keyed matching, hash-identity moves and content-based renames
+const moved = await semanticDiffOptions(
+  "xml",
+  '<root><item id="a">one</item><item id="b">two</item><item id="c">three</item></root>',
+  '<root><item id="c">three</item><item id="a">one</item><item id="b">two</item></root>',
+  { matchBy: "id" },
+);
+moved.operations[0].type;          // "move"
+moved.operations[0].oldPath;       // "/root/item[3]"
+moved.operations[0].newPath;       // "/root/item[1]"
+await semanticEquivalent("xml", "<root><a>1</a></root>", "<root><a>1</a></root>"); // true
 
 // Patches: RFC 6902 for JSON/YAML, RFC 5261 for XML, RFC 7396 merge patches
 const patch = await patchGenerate("json", '{"a":1,"b":2}', '{"a":1,"b":3}');
@@ -142,6 +168,36 @@ try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonEr
   `format`, `profile`, `profileDefinition`, `equivalent`, `summary`,
   `differences`, `isEquivalent()`, `normativeDifferences()`,
   `informativeDifferences()`.
+- `semanticDiff(format, first, second, { profile, ... })` — the semantic
+  tree diff (the Ruby Canon semantic algorithm) as a `SemanticDiffResult`:
+  `format`, `algorithm` (`"semantic"`), `profile`, `profileDefinition`,
+  `equivalent`, `summary`, `differences`, `operations`, `statistics`,
+  `matches`, `matcher`, `isEquivalent()`, `normativeDifferences()`,
+  `informativeDifferences()`. Options beyond `profile` route through
+  `semanticDiffOptions`; `format` supports `xml`, `json` and
+  `html`/`html4`/`html5`.
+- `semanticDiffOptions(format, first, second, options)` — the semantic
+  tree diff with the full typed options object: `profile`,
+  `similarityThreshold`, `hashMatching`, `similarityMatching`,
+  `propagation`, `matchBy` (an XML/HTML attribute name such as `"id"` or
+  `"@id"`, or a JSON/YAML field path such as `"metadata.name"`),
+  `renameDetection`, `renameThreshold`, `moveMatching`, `maxNodeCount`
+  and `match` (`comments`, `attributeOrder`, `attributeValues`,
+  `textContent`, `elementPosition` for XML/HTML).
+- `semanticEquivalent(format, first, second, { profile })` — true when
+  `first` and `second` are semantically equivalent under the profile.
+- `SemanticDiffResult` — `operations` (`SemanticOperation`: `type` —
+  `insert`, `delete`, `update`, `move`, `merge`, `split`, `upgrade` or
+  `downgrade` — with the node/content/position/change fields of that
+  type: `node`, `parent`, `position`, `content`, `node1`, `node2`,
+  `changes`, `oldContent`, `newContent`, `oldPath`, `newPath`,
+  `oldPosition`, `newPosition`, ...), `differences`
+  (`SemanticDifference`: `path`, `dimension`, `reason`, `normative`,
+  `serializedBefore`, `serializedAfter`, `attributesBefore`,
+  `attributesAfter`), `matches` (`a`, `b`, `aLabel`, `bLabel`),
+  `statistics` (the Ruby `tree_diff_statistics` keys) and `matcher`
+  (canon-rs's extra phase counters: `keyedMatches`, `lcsMatches`,
+  `moveMatches`, `renameMatches`).
 - `patchGenerate(format, from, to)` — the patch document text taking
   `from` to `to`: RFC 6902 JSON Patch operations as compact JSON text for
   JSON and YAML, an RFC 5261 `<diff>` XML document for XML.
@@ -173,8 +229,9 @@ try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonEr
 freestanding wasm build (its browser build needs Emscripten's libc, which
 collides with leptris's wasm libc shim in one module), so every YAML
 surface — canonical forms, digests, streams, comparison, structured
-diffs, patches and merges — throws `CanonError: Unsupported format: yaml
-is not available in the wasm bundle …`. XML, HTML and JSON are complete.
+diffs, semantic diffs, patches and merges — throws `CanonError:
+Unsupported format: yaml is not available in the wasm bundle …`. XML,
+HTML and JSON are complete.
 
 ## Conformance
 
@@ -189,13 +246,18 @@ wrappers (round trips, the structural merge result shape, error paths)
 and for the streaming `createDigestStream` / `createCanonicalStream`
 state machines (chunked parity with `canonicalDigest` / `canonicalForm`,
 `withComments`, multi-byte UTF-8 across chunk boundaries, use-after-finish
-and malformed-input refusals). `test/identity.test.mjs` is the
+and malformed-input refusals), plus semantic diff unit tests (operations,
+differences, matches, statistics, keyed `matchBy`, hash-identity moves,
+rename detection, `semanticEquivalent`, option overrides, node limits and
+YAML/format/profile refusals). `test/identity.test.mjs` is the
 cross-runtime identity gate: it pins the TypeScript side of the corpus's
-`digests`, `patch` and `streaming_digests` sections (every RFC 6902
-generation and application row, RFC 5261 XML diff row and RFC 7396 merge
-patch row, and every streaming digest row at whole-document, byte-by-byte
-and irregular chunk boundaries) to the same answers the Ruby gem and the
-Rust crate assert. The corpus is fetched at the canon-rs release pin
+`digests`, `patch`, `streaming_digests` and `semantic_diff` sections
+(every RFC 6902 generation and application row, RFC 5261 XML diff row and
+RFC 7396 merge patch row, every streaming digest row at whole-document,
+byte-by-byte and irregular chunk boundaries, and every semantic diff
+row's operations, differences, matches, statistics and equivalence) to
+the same answers the Ruby gem and the Rust crate assert. The corpus is
+fetched at the canon-rs release pin
 (`scripts/fetch-wasm.sh`), which is also the release whose
 `canon-wasm-<version>.tgz` bundle is vendored.
 

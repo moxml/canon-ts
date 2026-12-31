@@ -23,10 +23,14 @@ import {
   patchGenerate,
   rubyCanonicalDigest,
   rubyCanonicalForm,
+  semanticDiff,
+  semanticDiffOptions,
+  semanticEquivalent,
   version,
   type CanonicalizeOptions,
   type Format,
   type Profile,
+  type SemanticDiffOptions,
 } from "../src/index.js";
 
 interface Case {
@@ -245,6 +249,313 @@ describe("structured differences", () => {
     expect(result.isEquivalent()).toBe(true);
     expect(result.differences).toEqual([]);
     expect(result.summary).toBe("Equivalent");
+  });
+});
+
+describe("semantic diff", () => {
+  it("reports operations, differences, matches and statistics", async () => {
+    const result = await semanticDiff(
+      "xml",
+      "<root><child>old</child></root>",
+      "<root><child>new</child></root>",
+    );
+    expect(result.format).toBe("xml");
+    expect(result.algorithm).toBe("semantic");
+    expect(result.profile).toBe("default");
+    expect(result.profileDefinition).toBeNull();
+    expect(result.equivalent).toBe(false);
+    expect(result.isEquivalent()).toBe(false);
+    expect(result.summary).toMatch(/^Not equivalent: Text content changed:/);
+    expect(result.operations).toEqual([
+      {
+        type: "update",
+        node1: { label: "text", value: "old", attributes: {}, path: "/root/child[1]/text[1]" },
+        node2: { label: "text", value: "new", attributes: {}, path: "/root/child[1]/text[1]" },
+        changes: { value: { old: "old", new: "new" } },
+        path: "/root/child[1]/text[1]",
+        oldContent: '<text> "old"',
+        newContent: '<text> "new"',
+      },
+    ]);
+    expect(result.differences).toEqual([
+      {
+        path: "/root[0]/child[0]/child/text()[0]",
+        dimension: "text_content",
+        reason: 'Text content changed: "old" → "new"',
+        normative: true,
+        serializedBefore: "old",
+        serializedAfter: "new",
+        attributesBefore: {},
+        attributesAfter: {},
+      },
+    ]);
+    expect(result.normativeDifferences()).toEqual(result.differences);
+    expect(result.informativeDifferences()).toEqual([]);
+    expect(result.statistics).toEqual({
+      tree1Nodes: 3,
+      tree2Nodes: 3,
+      hashMatches: 0,
+      similarityMatches: 2,
+      propagationMatches: 1,
+      totalMatches: 3,
+      matchRatioTree1: 1,
+      matchRatioTree2: 1,
+      phasesExecuted: ["hash_matching", "similarity_matching", "propagation"],
+    });
+    expect(result.matches).toEqual([
+      { a: "/root", b: "/root", aLabel: "root", bLabel: "root" },
+      { a: "/root/child[1]", b: "/root/child[1]", aLabel: "child", bLabel: "child" },
+      {
+        a: "/root/child[1]/text[1]",
+        b: "/root/child[1]/text[1]",
+        aLabel: "text",
+        bLabel: "text",
+      },
+    ]);
+    expect(result.matcher).toEqual({
+      keyedMatches: 0,
+      lcsMatches: 0,
+      moveMatches: 0,
+      renameMatches: 0,
+    });
+  });
+
+  it("has no operations or differences for identical documents", async () => {
+    const doc = "<root><a>1</a></root>";
+    const result = await semanticDiff("xml", doc, doc);
+    expect(result.isEquivalent()).toBe(true);
+    expect(result.summary).toBe("Equivalent");
+    expect(result.operations).toEqual([]);
+    expect(result.differences).toEqual([]);
+    expect(result.normativeDifferences()).toEqual([]);
+    expect(result.informativeDifferences()).toEqual([]);
+    expect(result.statistics.hashMatches).toBe(3);
+  });
+
+  it("diffs JSON and HTML documents", async () => {
+    const json = await semanticDiff("json", '{"a":1,"b":2}', '{"a":1,"b":3}');
+    expect(json.format).toBe("json");
+    expect(json.equivalent).toBe(false);
+    expect(json.operations).toHaveLength(1);
+    expect(json.operations[0]).toMatchObject({
+      type: "update",
+      path: "/object/value[2]",
+      changes: { value: { old: "2", new: "3" } },
+    });
+    expect(json.differences[0]).toMatchObject({
+      path: "/object[0]/value[1]",
+      dimension: "text_content",
+      normative: true,
+      serializedBefore: "",
+      serializedAfter: "",
+    });
+
+    const html = await semanticDiff("html", "<div><p>old</p></div>", "<div><p>new</p></div>");
+    expect(html.format).toBe("html");
+    expect(html.equivalent).toBe(false);
+    expect(html.operations[0]).toMatchObject({
+      type: "update",
+      path: "/root/div[1]/p[1]/text[1]",
+      changes: { value: { old: "old", new: "new" } },
+    });
+    expect(html.differences[0]).toMatchObject({
+      path: "/root[0]/div[0]/p[0]/p/text()[0]",
+      dimension: "text_content",
+    });
+  });
+
+  it("detects moves by identity key", async () => {
+    const reordered = await semanticDiffOptions(
+      "xml",
+      '<root><item id="a">one</item><item id="b">two</item><item id="c">three</item></root>',
+      '<root><item id="c">three</item><item id="a">one</item><item id="b">two</item></root>',
+      { matchBy: "id" },
+    );
+    expect(reordered.equivalent).toBe(false);
+    expect(reordered.operations).toHaveLength(1);
+    expect(reordered.operations[0]).toMatchObject({
+      type: "move",
+      oldPath: "/root/item[3]",
+      newPath: "/root/item[1]",
+      oldPosition: 2,
+      newPosition: 0,
+    });
+    expect(reordered.statistics.totalMatches).toBe(7);
+    expect(reordered.differences[0]).toMatchObject({
+      dimension: "element_position",
+      normative: true,
+    });
+
+    const inserted = await semanticDiffOptions(
+      "json",
+      '{"items":[{"id":"a","v":1},{"id":"c","v":3}]}',
+      '{"items":[{"id":"a","v":1},{"id":"b","v":2},{"id":"c","v":3}]}',
+      { matchBy: "id" },
+    );
+    expect(inserted.operations).toHaveLength(1);
+    expect(inserted.operations[0]).toMatchObject({
+      type: "insert",
+      path: "/object/array[1]/object[2]",
+      content: '<object> [key="1"] (2 children)',
+    });
+    expect(inserted.statistics.totalMatches).toBe(8);
+    expect(inserted.matcher.keyedMatches).toBe(3);
+
+    // The @id spelling is accepted too.
+    const atId = await semanticDiffOptions(
+      "xml",
+      '<root><item id="a">one</item><item id="b">two</item><item id="c">three</item></root>',
+      '<root><item id="c">three</item><item id="a">one</item><item id="b">two</item></root>',
+      { matchBy: "@id" },
+    );
+    expect(atId.operations.map((operation) => operation.type)).toEqual(["move"]);
+  });
+
+  it("detects hash-identity moves when enabled", async () => {
+    const a = "<root><a><x><leaf>v</leaf></x><keep1>k1</keep1></a><b><keep2>k2</keep2></b></root>";
+    const b = "<root><a><keep1>k1</keep1></a><b><keep2>k2</keep2><x><leaf>v</leaf></x></b></root>";
+    const plain = await semanticDiff("xml", a, b);
+    expect(plain.operations.map((operation) => operation.type).sort()).toEqual(["delete", "insert"]);
+    expect(plain.matcher.moveMatches).toBe(0);
+
+    const moved = await semanticDiff("xml", a, b, { moveMatching: true });
+    expect(moved.equivalent).toBe(false);
+    expect(moved.operations).toHaveLength(1);
+    expect(moved.operations[0]).toMatchObject({
+      type: "move",
+      oldPath: "/root/a[1]/x[1]",
+      newPath: "/root/b[1]/x[1]",
+      oldPosition: 0,
+      newPosition: 1,
+    });
+    expect(moved.differences).toHaveLength(1);
+    expect(moved.differences[0]).toMatchObject({
+      dimension: "element_position",
+      normative: true,
+    });
+    expect(moved.matcher.moveMatches).toBe(3);
+  });
+
+  it("detects renames by content when enabled", async () => {
+    const a = "<root><a>1</a><para>shared text here</para></root>";
+    const b = "<root><a>1</a><section>shared text here</section></root>";
+    const plain = await semanticDiff("xml", a, b);
+    expect(plain.operations.map((operation) => operation.type).sort()).toEqual(["delete", "insert"]);
+    expect(plain.matcher.renameMatches).toBe(0);
+
+    const renamed = await semanticDiffOptions("xml", a, b, { renameDetection: true });
+    expect(renamed.equivalent).toBe(false);
+    expect(renamed.operations).toHaveLength(1);
+    expect(renamed.operations[0]).toMatchObject({
+      type: "update",
+      changes: { label: { old: "para", new: "section" } },
+    });
+    expect(renamed.operations[0]!.node1!.label).toBe("para");
+    expect(renamed.operations[0]!.node2!.label).toBe("section");
+    expect(renamed.differences).toHaveLength(1);
+    expect(renamed.differences[0]).toMatchObject({
+      dimension: "element_structure",
+      reason: "Element name changed: <para> → <section>",
+      serializedBefore: "<para>shared text here</para>",
+      serializedAfter: "<section>shared text here</section>",
+    });
+    expect(renamed.matcher.renameMatches).toBe(1);
+  });
+
+  it("answers semantic equivalence under a profile", async () => {
+    expect(await semanticEquivalent("xml", "<root><a>1</a></root>", "<root><a>1</a></root>")).toBe(
+      true,
+    );
+    expect(await semanticEquivalent("xml", "<root><a>1</a></root>", "<root><a>2</a></root>")).toBe(
+      false,
+    );
+    expect(await semanticEquivalent("json", '{"a":1}', '{"a":1}')).toBe(true);
+    expect(await semanticEquivalent("html", "<p>hi</p>", "<p>hi</p>")).toBe(true);
+    expect(await semanticEquivalent("html", "<p>hi</p>", "<p>bye</p>", { profile: "html5" })).toBe(
+      false,
+    );
+  });
+
+  it("applies typed options: match overrides, phases and limits", async () => {
+    const a = "<root><!-- hi --><a>1</a></root>";
+    const b = "<root><!-- bye --><a>1</a></root>";
+    expect((await semanticDiff("xml", a, b)).equivalent).toBe(false);
+    const ignored = await semanticDiffOptions("xml", a, b, { match: { comments: "ignore" } });
+    expect(ignored.equivalent).toBe(true);
+    expect(ignored.operations).toEqual([]);
+    expect(ignored.statistics.tree1Nodes).toBe(3);
+
+    const noHash = await semanticDiffOptions("xml", "<root><a>1</a></root>", "<root><a>1</a></root>", {
+      hashMatching: false,
+    });
+    expect(noHash.statistics.hashMatches).toBe(0);
+    expect(noHash.statistics.similarityMatches).toBe(3);
+    expect(noHash.statistics.phasesExecuted).toEqual(["similarity_matching", "propagation"]);
+
+    const noPropagation = await semanticDiffOptions(
+      "xml",
+      "<root><a>1</a></root>",
+      "<root><a>1</a></root>",
+      { propagation: false, similarityMatching: false },
+    );
+    expect(noPropagation.statistics.phasesExecuted).toEqual(["hash_matching"]);
+
+    await expect(
+      semanticDiffOptions("xml", "<root><a>1</a></root>", "<root><a>1</a></root>", {
+        maxNodeCount: 2,
+      }),
+    ).rejects.toBeInstanceOf(CanonError);
+    await expect(
+      semanticDiffOptions("xml", "<root><a>1</a></root>", "<root><a>1</a></root>", {
+        maxNodeCount: 2,
+      }),
+    ).rejects.toThrow(/exceeds limit \(2\)/);
+    expect(
+      (
+        await semanticDiffOptions("xml", "<root><a>1</a></root>", "<root><a>1</a></root>", {
+          maxNodeCount: 0,
+        })
+      ).equivalent,
+    ).toBe(true);
+  });
+
+  it("routes profile-only and extended options to the same result", async () => {
+    const a = "<root><a>1</a></root>";
+    const b = "<root><a>2</a></root>";
+    const options: SemanticDiffOptions = { profile: "strict" };
+    const viaProfile = await semanticDiff("xml", a, b, options);
+    const viaOptions = await semanticDiffOptions("xml", a, b, options);
+    expect(viaProfile.profile).toBe("strict");
+    expect(JSON.parse(JSON.stringify(viaProfile))).toEqual(JSON.parse(JSON.stringify(viaOptions)));
+    expect(viaProfile.profileDefinition).toBeNull();
+  });
+
+  it("refuses YAML, unsupported formats and profiles with CanonError", async () => {
+    await expect(semanticDiff("yaml", "a: 1\n", "a: 2\n")).rejects.toBeInstanceOf(CanonError);
+    await expect(semanticDiff("yaml", "a: 1\n", "a: 2\n")).rejects.toThrow(
+      /yaml is not available in the wasm bundle/,
+    );
+    await expect(semanticDiffOptions("yaml", "a: 1\n", "a: 2\n", {})).rejects.toThrow(
+      /yaml is not available in the wasm bundle/,
+    );
+    await expect(semanticEquivalent("yaml", "a: 1\n", "a: 2\n")).rejects.toThrow(
+      /yaml is not available in the wasm bundle/,
+    );
+    await expect(semanticDiff("string", "a", "b")).rejects.toThrow(/string has no semantic tree/);
+    await expect(semanticEquivalent("string", "a", "b")).rejects.toBeInstanceOf(CanonError);
+    await expect(semanticDiff("toml" as Format, "a = 1", "a = 2")).rejects.toThrow(
+      /Unsupported format/,
+    );
+    await expect(semanticDiff("json", "{}", "{}", { profile: "rendered" })).rejects.toThrow(
+      /unsupported match profile/,
+    );
+    await expect(
+      semanticDiff("xml", "<r/>", "<r/>", { profile: "lenient" as Profile }),
+    ).rejects.toThrow(/unknown profile/);
+    await expect(semanticDiff("json", "{", "{}")).rejects.toBeInstanceOf(CanonError);
+    await expect(
+      semanticDiffOptions("xml", "<r/>", "<r/>", { matchBy: "id" }),
+    ).resolves.toMatchObject({ equivalent: true });
   });
 });
 
