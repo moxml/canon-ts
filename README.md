@@ -33,6 +33,8 @@ import {
   equivalent, diff, semanticDiff, semanticDiffOptions, semanticEquivalent,
   patchGenerate, patchApply,
   mergePatch, mergeGenerate, merge,
+  cborCanonicalForm, cborCanonicalDigest, cborEquivalent, cborDiff,
+  rdfcCanonicalize, rdfcCanonicalDigest, rdfcEquivalent, rdfcDiff,
   createDigestStream, createCanonicalStream, CanonError,
 } from "canon-ts";
 
@@ -129,6 +131,30 @@ const chunks = [
 // to canonicalForm("xml", '<r b="2" a="1"/>')
 const writerWithComments = await createCanonicalStream("xml", { withComments: true });
 
+// Deterministic CBOR (RFC 8949 Section 4.2.1): canonical bytes, digest,
+// data-model equivalence and structured differences
+const cborInput = new Uint8Array([0xa2, 0x61, 0x62, 0x02, 0x61, 0x61, 0x01]);   // {"b": 2, "a": 1}
+const cborCanonical = await cborCanonicalForm(cborInput);
+// Uint8Array [0xa2, 0x61, 0x61, 0x01, 0x61, 0x62, 0x02]              // {"a": 1, "b": 2}
+await cborCanonicalDigest(cborInput);   // lowercase SHA-256 hex of the canonical bytes
+await cborEquivalent(cborInput, cborCanonical);                      // true
+const cborDelta = await cborDiff(new Uint8Array([0x01]), new Uint8Array([0xf9, 0x3c, 0x00]));
+cborDelta.equivalent;                   // false   (1 vs 1.0: integers and floats differ)
+cborDelta.differences[0];               // { path: "", kind: "type_mismatch",
+                                        //   message: "type mismatch: unsigned integer vs floating-point number",
+                                        //   valueA: "1", valueB: "1.0" }
+
+// RDF Dataset Canonicalization 1.0 (RDFC-1.0) over N-Quads
+const nquads = "_:e0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/vocab#Foo> .\n";
+await rdfcCanonicalize(nquads);         // "_:c14n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/vocab#Foo> .\n"
+await rdfcCanonicalDigest(nquads);      // lowercase SHA-256 hex of the canonical N-Quads
+await rdfcEquivalent("_:a <urn:p> <urn:o> .\n", "_:zz <urn:p> <urn:o> .\n"); // true (blank node relabeling)
+const rdfDelta = await rdfcDiff('<urn:s> <urn:p> "a" .\n', '<urn:s> <urn:p> "b" .\n');
+rdfDelta.equivalent;                    // false
+rdfDelta.differences[0];                // { graph: "", kind: "missing_quad",
+                                        //   message: "quad present only in the first dataset",
+                                        //   statement: '<urn:s> <urn:p> "a" .' }
+
 // Refusals are CanonError (extends Error) carrying the contract's message
 try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonError; }
 ```
@@ -216,6 +242,44 @@ try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonEr
   `ours` wins on a conflict), `clean`, and `conflicts` (`MergeConflict`:
   `path`, `reason` — `"value"`, `"add_add"`, `"modify_delete"` or
   `"sequence_overlap"` — `base`, `ours`, `theirs`, `null` when absent).
+- `cborCanonicalForm(input)` — RFC 8949 Section 4.2.1 deterministic
+  encoding of any well-formed CBOR input (`Uint8Array | number[]`) as
+  a `Uint8Array`: preferred (shortest) argument forms for integers,
+  lengths and tags, definite lengths only, map keys sorted bytewise by
+  their deterministic encodings, the shortest binary16/32/64 float form
+  that preserves the value and the canonical half-precision quiet NaN
+  `f9 7e00`.
+- `cborCanonicalDigest(input)` — lowercase SHA-256 hex digest of the
+  deterministic encoding of a CBOR document.
+- `cborEquivalent(first, second)` — true when two CBOR documents share
+  one deterministic encoding: maps compare key-order-insensitively, all
+  NaNs are equal, `-0.0` and `+0.0` are distinct, and integers and
+  floats are different types.
+- `cborDiff(first, second)` — `CborDiffResult`: `equivalent`,
+  `isEquivalent()`, and `differences` (`CborDifference`: `path` — `""`
+  at the root, `/N` for an array index, `/key` for a text map key with
+  RFC 6901 escaping or `/<diagnostic>` for a key of any other type;
+  `kind` — `"missing_node"`, `"extra_node"`, `"type_mismatch"` or
+  `"value_mismatch"`; `message`; `valueA`/`valueB`, the diagnostic
+  notation of the item on each side, `null` when absent). Malformed
+  input refuses with `CanonError` rather than reporting a difference.
+- `rdfcCanonicalize(input)` — the W3C RDF Dataset Canonicalization 1.0
+  (RDFC-1.0) canonical N-Quads form of an N-Quads document:
+  deterministic blank-node relabeling (`_:c14n0`, `_:c14n1`, ...),
+  statements sorted into code point order, canonical escaping and
+  literal formatting.
+- `rdfcCanonicalDigest(input)` — lowercase SHA-256 hex digest of the
+  canonical N-Quads form.
+- `rdfcEquivalent(first, second)` — true when two N-Quads documents
+  describe equivalent RDF datasets (isomorphic blank-node relabeling;
+  IRIs, literals, datatypes and language tags must match term for term).
+- `rdfcDiff(first, second)` — `RdfcDiffResult`: `equivalent`,
+  `isEquivalent()`, and statement-level `differences` (`RdfcDifference`:
+  `graph` — `""` for the default graph, otherwise the canonical graph
+  term `<iri>` or `_:c14nN`; `kind` — `"missing_quad"` or
+  `"extra_quad"`; `message`; `statement`, the canonical N-Quads
+  statement without the trailing newline), grouped by graph and sorted
+  by statement.
 - `Difference` — `path`, `dimension`, `code` (Ruby Canon's snake_case diff
   codes), `reason`, `valueA`, `valueB`, `normative`.
 - `CanonError` — every refusal (malformed input, unsupported format,
@@ -233,6 +297,14 @@ diffs, semantic diffs, patches and merges — throws `CanonError:
 Unsupported format: yaml is not available in the wasm bundle …`. XML,
 HTML and JSON are complete.
 
+**Deterministic CBOR and RDFC-1.0 refusals**: malformed CBOR, duplicate
+map keys (including NaN keys), reserved simple values 24..=31, invalid
+UTF-8, nesting deeper than 128 levels and documents with more than
+1,000,000 data items throw `CanonError`; malformed N-Quads (with line and
+column position), datasets that exhaust the Hash N-Degree Quads work
+budget (the dataset-poisoning defense, e.g. the W3C test074 poison
+clique) and the RDFC hazard limits throw `CanonError`.
+
 ## Conformance
 
 `test/canon.test.ts` drives the canon-rs corpus's canonicalization,
@@ -249,17 +321,28 @@ state machines (chunked parity with `canonicalDigest` / `canonicalForm`,
 and malformed-input refusals), plus semantic diff unit tests (operations,
 differences, matches, statistics, keyed `matchBy`, hash-identity moves,
 rename detection, `semanticEquivalent`, option overrides, node limits and
-YAML/format/profile refusals). `test/identity.test.mjs` is the
+YAML/format/profile refusals), plus deterministic CBOR unit tests (RFC 8949
+Appendix A vectors, non-preferred float and NaN normalization,
+indefinite-length normalization, RFC 8949 Section 4.2.1 map-key ordering,
+data-model equivalence, diff shapes and malformed/duplicate-key/size-limit
+refusals) and RDFC-1.0 unit tests (the Recommendation's unique-hashes,
+shared-hashes and double-circle examples, W3C test-suite vectors, Canonical
+N-Quads escaping and sorting, dataset equivalence and diff shapes,
+malformed N-Quads with line/column positions, and the test074 poison-clique
+work-budget refusal). `test/identity.test.mjs` is the
 cross-runtime identity gate: it pins the TypeScript side of the corpus's
-`digests`, `patch`, `streaming_digests` and `semantic_diff` sections
-(every RFC 6902 generation and application row, RFC 5261 XML diff row and
-RFC 7396 merge patch row, every streaming digest row at whole-document,
-byte-by-byte and irregular chunk boundaries, and every semantic diff
-row's operations, differences, matches, statistics and equivalence) to
-the same answers the Ruby gem and the Rust crate assert. The corpus is
-fetched at the canon-rs release pin
-(`scripts/fetch-wasm.sh`), which is also the release whose
-`canon-wasm-<version>.tgz` bundle is vendored.
+`digests`, `patch`, `streaming_digests`, `semantic_diff`, `cbor_canonical`
+and `rdfc_canonical` sections (every RFC 6902 generation and application
+row, RFC 5261 XML diff row and RFC 7396 merge patch row, every streaming
+digest row at whole-document, byte-by-byte and irregular chunk boundaries,
+every semantic diff row's operations, differences, matches, statistics and
+equivalence, every deterministic CBOR row's canonical bytes, digest,
+equivalence and idempotence, and every RDFC-1.0 row's canonical N-Quads,
+digest, equivalence, idempotence and the test074 refusal) to the same
+answers the Ruby gem and the Rust crate assert. The corpus is fetched at
+the `CANON_RS_CORPUS_REF` canon-rs commit pin (`scripts/fetch-wasm.sh` —
+the v0.1.11 source tree plus the CBOR/RDFC corpus additions), and the
+vendored bundle is the `canon-wasm-0.1.11.tgz` release asset.
 
 ## Development
 

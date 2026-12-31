@@ -1,11 +1,12 @@
 // Cross-runtime canonical identity (moxml/canon-rs#6): the corpus's
-// `digests`, `patch`, `streaming_digests` and `semantic_diff` sections
-// driven through the wasm bundle. Ruby, Rust, Python and TypeScript
-// must hash the same canonical bytes for every case, emit/apply the
-// same patches, stream the same digests and derive the same semantic
-// operations, differences and matches; this suite pins the TypeScript
-// side to the same corpus the Rust conformance suite and the Ruby
-// identity script assert.
+// `digests`, `patch`, `streaming_digests`, `semantic_diff`,
+// `cbor_canonical` and `rdfc_canonical` sections driven through the wasm
+// bundle. Ruby, Rust, Python and TypeScript must hash the same canonical
+// bytes for every case, emit/apply the same patches, stream the same
+// digests, derive the same semantic operations, differences and matches
+// and canonicalize the same CBOR and N-Quads documents; this suite pins
+// the TypeScript side to the same corpus the Rust conformance suite and
+// the Ruby identity script assert.
 import { describe, expect, it, beforeAll } from "vitest";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -14,12 +15,20 @@ import {
   canonicalBytes,
   canonicalDigest,
   canonicalForm,
+  cborCanonicalDigest,
+  cborCanonicalForm,
+  cborDiff,
+  cborEquivalent,
   createDigestStream,
   init,
   mergeGenerate,
   mergePatch,
   patchApply,
   patchGenerate,
+  rdfcCanonicalDigest,
+  rdfcCanonicalize,
+  rdfcDiff,
+  rdfcEquivalent,
   rubyCanonicalDigest,
   rubyCanonicalForm,
   semanticDiffOptions,
@@ -29,6 +38,8 @@ import {
 const data = new URL("./data/", import.meta.url);
 const corpus = JSON.parse(await readFile(new URL("conformance.json", data), "utf8"));
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const hexBytes = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16));
+const hexString = (bytes) => Buffer.from(bytes).toString("hex");
 
 // The wasm bundle refuses YAML (the yeptris engine has no freestanding
 // wasm build): every YAML row pins that refusal.
@@ -257,6 +268,70 @@ describe("canonical identity: semantic diff", () => {
           await semanticEquivalent(c.format, c.a, c.b, { profile: options.profile }),
         ).toBe(c.equivalent);
       }
+    });
+  }
+});
+
+describe("canonical identity: deterministic CBOR", () => {
+  const rows = corpus.cbor_canonical ?? {};
+
+  it("the corpus carries the cross-runtime cbor_canonical section", () => {
+    expect(Object.keys(rows).length).toBeGreaterThanOrEqual(20);
+  });
+
+  for (const [name, c] of Object.entries(rows)) {
+    it(`canonicalizes ${name} identically`, async () => {
+      const input = hexBytes(c.input_hex);
+      const canonical = await cborCanonicalForm(input);
+      expect(canonical).toBeInstanceOf(Uint8Array);
+      expect(hexString(canonical)).toBe(c.canonical_hex);
+      // The digest is the SHA-256 of the canonical bytes.
+      expect(sha256(canonical)).toBe(c.digest);
+      expect(await cborCanonicalDigest(input)).toBe(c.digest);
+      // The canonical form is itself deterministic (a fixed point), and
+      // the input and the canonical form are data-model equivalent.
+      expect(hexString(await cborCanonicalForm(canonical))).toBe(c.canonical_hex);
+      expect(await cborEquivalent(input, canonical)).toBe(true);
+      const diff = await cborDiff(input, canonical);
+      expect(diff.equivalent).toBe(true);
+      expect(diff.isEquivalent()).toBe(true);
+      expect(diff.differences).toEqual([]);
+    });
+  }
+});
+
+describe("canonical identity: RDFC-1.0", () => {
+  const rows = corpus.rdfc_canonical ?? {};
+
+  it("the corpus carries the cross-runtime rdfc_canonical section", () => {
+    expect(Object.keys(rows).length).toBeGreaterThanOrEqual(12);
+  });
+
+  for (const [name, c] of Object.entries(rows)) {
+    it(`canonicalizes ${name} identically`, async () => {
+      if (c.error) {
+        // NegativeEvalTest (test074 poison clique): the Hash N-Degree
+        // Quads work budget refuses the dataset. One call (the work
+        // budget burns its full cap before refusing) pins the refusal;
+        // the other RDFC surfaces share its canonicalization path.
+        const call = rdfcCanonicalize(c.input);
+        await expect(call).rejects.toBeInstanceOf(CanonError);
+        await expect(call).rejects.toThrow(/RDFC-1.0 error/);
+        await expect(call).rejects.toThrow(/Hash N-Degree Quads/);
+        return;
+      }
+      expect(await rdfcCanonicalize(c.input)).toBe(c.canonical);
+      // The digest is the SHA-256 of the canonical N-Quads bytes.
+      expect(sha256(Buffer.from(c.canonical, "utf8"))).toBe(c.digest);
+      expect(await rdfcCanonicalDigest(c.input)).toBe(c.digest);
+      // The canonical form is a fixed point, and input and canonical form
+      // describe the same dataset.
+      expect(await rdfcCanonicalize(c.canonical)).toBe(c.canonical);
+      expect(await rdfcEquivalent(c.input, c.canonical)).toBe(true);
+      const diff = await rdfcDiff(c.input, c.canonical);
+      expect(diff.equivalent).toBe(true);
+      expect(diff.isEquivalent()).toBe(true);
+      expect(diff.differences).toEqual([]);
     });
   }
 });
