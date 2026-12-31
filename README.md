@@ -24,6 +24,15 @@ npm install canon-ts
 
 Node 18+ (ESM), or any browser bundler that can resolve a `.wasm` asset.
 
+## Version pinning
+
+The wasm bundle and the conformance corpus are pinned in
+`scripts/fetch-wasm.sh` (`CANON_RS_RELEASE`, `CANON_RS_CORPUS_REF` and their
+SHA-256 checksums). The pin in effect for the fetched bundle is recorded in
+`vendor/canon-wasm/.pin` and each corpus file's `test/data/.pin-*` marker.
+Bump the release pin (with its checksums) in one edit there; the package
+version follows the runtime, not the bundle release.
+
 ## Use
 
 ```ts
@@ -187,13 +196,19 @@ try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonEr
   formatter).
 - `jcsCanonicalize(content)` — RFC 8785 alone; refuses duplicate keys, lone
   surrogates, integers beyond 2^53 and non-finite numbers.
-- `equivalent(format, first, second, { profile })` — canonical equivalence
-  under a profile: `default`, `strict`, `rendered` (XML/HTML only),
-  `spec_friendly`, `content_only`, `html4` / `html5` (HTML only).
-- `diff(format, first, second, { profile })` — `ComparisonResult`:
+- `equivalent(format, first, second, { profile, match })` — canonical
+  equivalence under a profile: `default`, `strict`, `rendered` (XML/HTML
+  only), `spec_friendly`, `content_only`, `html4` / `html5` (HTML only),
+  with optional per-dimension `match` overrides merged over the profile's
+  defaults.
+- `diff(format, first, second, { profile, match })` — `ComparisonResult`:
   `format`, `profile`, `profileDefinition`, `equivalent`, `summary`,
   `differences`, `isEquivalent()`, `normativeDifferences()`,
-  `informativeDifferences()`.
+  `informativeDifferences()`. `match` takes XML/HTML dimensions
+  (`text_content`, `attribute_values`, `attribute_order`,
+  `element_position`, `comments`, `namespace_prefix`, `canonicalize_first`)
+  and JSON `key_order` (`strict` / `ignore`); keys or values that do not
+  apply to the format are refused with an `Error`.
 - `semanticDiff(format, first, second, { profile, ... })` — the semantic
   tree diff (the Ruby Canon semantic algorithm) as a `SemanticDiffResult`:
   `format`, `algorithm` (`"semantic"`), `profile`, `profileDefinition`,
