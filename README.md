@@ -1,6 +1,6 @@
-# canon-ts
+# @moxml/canon
 
-The TypeScript runtime of [canon](https://github.com/moxml/canon) — canonical
+The npm package for the canon-ts repository — the TypeScript runtime of [canon](https://github.com/moxml/canon) — canonical
 forms, canonical SHA-256 digests and canonical-equivalence comparison with
 structured differences for XML, JSON and HTML, over the
 [canon-rs](https://github.com/moxml/canon-rs) wasm bundle.
@@ -14,12 +14,12 @@ file ships in the npm tarball, so there is nothing else to install.
 
 One repository per runtime: [canon](https://github.com/moxml/canon) (Ruby),
 [canon-rs](https://github.com/moxml/canon-rs) (Rust), [canon-py](https://github.com/moxml/canon-py)
-(Python) and **canon-ts** (TypeScript and WASM).
+(Python) and **canon-ts** (TypeScript and WASM, published as `@moxml/canon`).
 
 ## Install
 
 ```
-npm install canon-ts
+npm install @moxml/canon
 ```
 
 Node 18+ (ESM), or any browser bundler that can resolve a `.wasm` asset.
@@ -45,7 +45,7 @@ import {
   cborCanonicalForm, cborCanonicalDigest, cborEquivalent, cborDiff,
   rdfcCanonicalize, rdfcCanonicalDigest, rdfcEquivalent, rdfcDiff,
   createDigestStream, createCanonicalStream, CanonError,
-} from "canon-ts";
+} from "@moxml/canon";
 
 // Canonical forms
 await canonicalForm("xml", '<r b="2" a="1"/>');                     // <r a="1" b="2"></r>
