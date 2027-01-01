@@ -335,6 +335,26 @@ try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonEr
   canonical N-Quads form of a JSON-LD document's RDF dataset.
 - `jsonldEquivalent(first, second)` — true when two JSON-LD documents
   describe equivalent RDF datasets (identical RDFC-1.0 canonical N-Quads).
+- `agentPayloadJcsPreimage(payload)` — strict RFC 8785 JCS preimage of an
+  agent payload (JSON text); refuses duplicate keys, lone surrogates,
+  non-finite numbers, integers beyond 2^53 and malformed JSON.
+- `agentPayloadJcsPreimageBytes(bytes)` — the same over raw UTF-8 bytes;
+  invalid UTF-8 refuses with `CanonError`.
+- `agentPayloadDigest(payload)` — lowercase SHA-256 hex digest of the
+  preimage.
+- `agentPayloadCborCanonicalForm(bytes)` / `agentPayloadCborDigest(bytes)`
+  — RFC 8949 Section 4.2.1 deterministic CBOR bytes and digest (delegating
+  to `cborCanonicalForm` / `cborCanonicalDigest`).
+- `agentPayloadJwsSigningInput(headerJson, payloadJson)` /
+  `agentPayloadJwsSigningInputBytes(headerJson, payloadBytes)` — RFC 7515
+  Section 5.1 signing input over a JCS header (must be a JSON object) and
+  a JCS JSON payload or raw payload octets.
+- `agentPayloadJwkThumbprintPreimage(jwkJson)` /
+  `agentPayloadJwkThumbprint(jwkJson)` — RFC 7638 required-member
+  canonical JSON preimage and unpadded base64url SHA-256 thumbprint
+  (RSA/EC/OKP/oct).
+- `agentPayloadBase64url(bytes)` — RFC 7515 Section 2 unpadded base64url
+  (synchronous pure helper).
 - `Difference` — `path`, `dimension`, `code` (Ruby Canon's snake_case diff
   codes), `reason`, `valueA`, `valueB`, `normative`.
 - `CanonError` — every refusal (malformed input, unsupported format,
@@ -351,6 +371,20 @@ surface — canonical forms, digests, streams, comparison, structured
 diffs, semantic diffs, patches and merges — throws `CanonError:
 Unsupported format: yaml is not available in the wasm bundle …`. XML,
 HTML and JSON are complete.
+
+**TOML is refused in the wasm bundle**: the teptris TOML engine has no
+freestanding wasm build either, so TOML canonical forms, digests,
+equivalence, diffs, patches and merges throw `CanonError: Unsupported
+format: toml is not available in the wasm bundle …`; TOML wrappers need a
+teptris wasm build and canon-rs wasm exports (canon-ts#18).
+
+**Agent-payload helpers compose the wasm primitives**: canon-rs v0.1.13
+has no wasm exports for `agent_payload`, so the `agentPayload*` wrappers
+compose the bundle's `jcs_canonicalize`, JSON `canonical_digest` and CBOR
+primitives with base64url and JWK member selection in TypeScript. They are
+pinned byte-for-byte against the shared `canon-agent-payload-vectors/1`
+fixture (the same vectors canon-rs and Ruby canon assert) and can switch to
+direct wasm exports if canon-rs adds them.
 
 **Deterministic CBOR and RDFC-1.0 refusals**: malformed CBOR, duplicate
 map keys (including NaN keys), reserved simple values 24..=31, invalid
