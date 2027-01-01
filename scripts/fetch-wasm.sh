@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fetches the pinned wasm bundle and the conformance corpus from canon-rs
 # (the Rust implementation of the contract — one implementation, bound
-# per language):
+# per language), and the generated parity matrix from moxml/conformance:
 #   vendor/canon-wasm/                  — canon-wasm-<version>.tgz, the release
 #                                         asset wasm-release.yml attaches
 #   test/data/conformance.json          — the shared corpus at CANON_RS_CORPUS_REF
@@ -9,19 +9,28 @@
 #                                         corpus additions do not wait for a
 #                                         wasm bundle release)
 #   test/data/html_conformance.json
-# The pins live here (one line each) so a canon-rs bump is a one-line diff.
+#   test/parity-matrix.json             — the generated cross-runtime parity
+#                                         matrix at CONFORMANCE_REF
+#                                         (moxml/conformance registry/parity-matrix.json;
+#                                         moxml/conformance#3)
+# The pins live here (one line each) so a bump is a one-line diff; the
+# canonical pins are listed in moxml/conformance dist/pins.json.
 set -euo pipefail
 
-CANON_RS_RELEASE="${CANON_RS_RELEASE:-v0.1.12}"
+CANON_RS_RELEASE="${CANON_RS_RELEASE:-v0.1.13}"
 CANON_RS_CORPUS_REF="${CANON_RS_CORPUS_REF:-ff3bfe43a4ae98c712d12b1eb2bf2720913dad2c}"
 # sha256 of each pinned download. A release bump changes these too; an
 # override of a *_RELEASE variable needs the matching *_SHA256 override.
 # CANON_WASM_URL points at a locally built bundle (wasm-pack in canon-rs)
 # before the release asset exists.
 CANON_WASM_URL="${CANON_WASM_URL:-https://github.com/moxml/canon-rs/releases/download/${CANON_RS_RELEASE}/canon-wasm-${CANON_RS_RELEASE#v}.tgz}"
-CANON_WASM_SHA256="${CANON_WASM_SHA256:-fadd30f5d155cec13d4bf258207c253f4517db9eb72ed9e89db11cd6a3cc8ca2}"
+CANON_WASM_SHA256="${CANON_WASM_SHA256:-9d4fb7486d800101ba5203894a2b2ae4838a3d5478eadfeef3e804700c3da52e}"
 CONFORMANCE_SHA256="${CONFORMANCE_SHA256:-2c6c0488780f9393f49be5b1e8e85b19bae720b40eb6e6e66d04b60d5e33f9b7}"
 HTML_SHA256="${HTML_SHA256:-6fcdac4fe3474aade1d07120297a741c833c211f6e8611234f42b4187cf067b5}"
+# moxml/conformance ref (moxml/conformance#3): the generated parity matrix
+# is fetched from dist/parity-matrix.json at this ref, never vendored.
+CONFORMANCE_REF="${CONFORMANCE_REF:-bbceefb1da65dc115b813209b191d26555613714}"
+PARITY_MATRIX_SHA256="${PARITY_MATRIX_SHA256:-8cff1ede8578fe42aa75077e486778e8d98a1863d805b0453de62add98f2f792}"
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
@@ -85,3 +94,22 @@ fetch_corpus() { # file sha256
 
 fetch_corpus conformance.json "$CONFORMANCE_SHA256"
 fetch_corpus html_conformance.json "$HTML_SHA256"
+
+# The generated cross-runtime parity matrix comes from moxml/conformance
+# (moxml/conformance#3); the hand-maintained test/parity-matrix.json copy
+# is gone and must not be committed again.
+fetch_parity_matrix() { # file sha256
+  local file="$1" sha="$2" target="$here/test/$1"
+  local pin="$here/test/.pin-$1"
+  if [ -f "$pin" ] && [ "$(cat "$pin")" = "${CONFORMANCE_REF}" ] && [ -f "$target" ]; then return 0; fi
+  local tmp
+  tmp="$(mktemp)"
+  fetch_url \
+    "https://raw.githubusercontent.com/moxml/conformance/${CONFORMANCE_REF}/dist/${file}" "$tmp"
+  verify_sha "$tmp" "$sha" "conformance/${file}"
+  mv "$tmp" "$target"
+  printf '%s\n' "$CONFORMANCE_REF" > "$pin"
+  echo "test/parity-matrix.json fetched from moxml/conformance at $CONFORMANCE_REF"
+}
+
+fetch_parity_matrix parity-matrix.json "$PARITY_MATRIX_SHA256"
