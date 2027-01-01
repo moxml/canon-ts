@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Fetches the pinned wasm bundle and the conformance corpus from canon-rs
-# (the Rust implementation of the contract — one implementation, bound
-# per language), and the generated parity matrix from moxml/conformance:
+# Fetches the pinned wasm bundle from canon-rs and the conformance data
+# from moxml/conformance:
 #   vendor/canon-wasm/                  — canon-wasm-<version>.tgz, the release
 #                                         asset wasm-release.yml attaches
-#   test/data/conformance.json          — the shared corpus at CANON_RS_CORPUS_REF
-#                                         (data pinned at a canon-rs commit so
-#                                         corpus additions do not wait for a
-#                                         wasm bundle release)
+#   test/data/conformance.json          — legacy ledger view reconstructed from
+#                                         the pinned moxml/conformance corpus by
+#                                         tools/export_legacy_views.py
+#                                         (moxml/conformance#2), never vendored
 #   test/data/html_conformance.json
 #   test/parity-matrix.json             — the generated cross-runtime parity
 #                                         matrix at CONFORMANCE_REF
@@ -18,18 +17,19 @@
 set -euo pipefail
 
 CANON_RS_RELEASE="${CANON_RS_RELEASE:-v0.1.13}"
-CANON_RS_CORPUS_REF="${CANON_RS_CORPUS_REF:-ff3bfe43a4ae98c712d12b1eb2bf2720913dad2c}"
 # sha256 of each pinned download. A release bump changes these too; an
 # override of a *_RELEASE variable needs the matching *_SHA256 override.
 # CANON_WASM_URL points at a locally built bundle (wasm-pack in canon-rs)
 # before the release asset exists.
 CANON_WASM_URL="${CANON_WASM_URL:-https://github.com/moxml/canon-rs/releases/download/${CANON_RS_RELEASE}/canon-wasm-${CANON_RS_RELEASE#v}.tgz}"
 CANON_WASM_SHA256="${CANON_WASM_SHA256:-9d4fb7486d800101ba5203894a2b2ae4838a3d5478eadfeef3e804700c3da52e}"
-CONFORMANCE_SHA256="${CONFORMANCE_SHA256:-2c6c0488780f9393f49be5b1e8e85b19bae720b40eb6e6e66d04b60d5e33f9b7}"
-HTML_SHA256="${HTML_SHA256:-6fcdac4fe3474aade1d07120297a741c833c211f6e8611234f42b4187cf067b5}"
-# moxml/conformance ref (moxml/conformance#3): the generated parity matrix
-# is fetched from dist/parity-matrix.json at this ref, never vendored.
-CONFORMANCE_REF="${CONFORMANCE_REF:-95edf32ee14a7965f6fb76219b42f223189074f5}"
+LEGACY_CONFORMANCE_SHA256="${LEGACY_CONFORMANCE_SHA256:-c896ebe436c8cc17cd4247679e685764b36c4883cf3308347359cb777d47a0ca}"
+LEGACY_HTML_SHA256="${LEGACY_HTML_SHA256:-c5c9e4dd6f50a02f7367e02e168cfa5e3bdc7ccc82bc26db821e0e761c1f63bf}"
+# moxml/conformance ref: the legacy corpus views (derived with
+# tools/export_legacy_views.py, moxml/conformance#2) and the generated
+# parity matrix (dist/parity-matrix.json, moxml/conformance#3) are both
+# fetched/derived at this ref, never vendored.
+CONFORMANCE_REF="${CONFORMANCE_REF:-e4b9895e5ff141adb0cdfefe66f39f139f126d13}"
 PARITY_MATRIX_SHA256="${PARITY_MATRIX_SHA256:-b4816705c552bdd366a6559885b25c30d32ee8869f42dad1aefe8b2375d78e60}"
 
 sha256_of() {
@@ -78,22 +78,30 @@ if [ ! -f "$target/.pin" ] || [ "$(cat "$target/.pin")" != "${CANON_RS_RELEASE}"
   echo "vendor/canon-wasm fetched at $CANON_RS_RELEASE"
 fi
 
-fetch_corpus() { # file sha256
-  local file="$1" sha="$2" pin="$here/test/data/.pin-$1"
-  if [ -f "$pin" ] && [ "$(cat "$pin")" = "${CANON_RS_CORPUS_REF}" ]; then return 0; fi
+fetch_legacy_views() {
+  local pin="$here/test/data/.pin-legacy-views.json"
+  if [ -f "$pin" ] && [ "$(cat "$pin")" = "${CONFORMANCE_REF}" ] \
+    && [ -f "$here/test/data/conformance.json" ] \
+    && [ -f "$here/test/data/html_conformance.json" ]; then
+    return 0
+  fi
   mkdir -p "$here/test/data"
-  local tmp
-  tmp="$(mktemp)"
+  local work
+  work="$(mktemp -d)"
+  mkdir -p "$work/corpus"
   fetch_url \
-    "https://raw.githubusercontent.com/moxml/canon-rs/${CANON_RS_CORPUS_REF}/tests/fixtures/$file" "$tmp"
-  verify_sha "$tmp" "$sha" "$file"
-  mv "$tmp" "$here/test/data/$file"
-  printf '%s\n' "$CANON_RS_CORPUS_REF" > "$pin"
-  echo "test/data/$file fetched at $CANON_RS_CORPUS_REF"
+    "https://github.com/moxml/conformance/archive/${CONFORMANCE_REF}.tar.gz" "$work/corpus.tar.gz"
+  tar -xzf "$work/corpus.tar.gz" -C "$work/corpus" --strip-components=1
+  python3 "$work/corpus/tools/export_legacy_views.py" \
+    --corpus "$work/corpus" --out-dir "$here/test/data"
+  verify_sha "$here/test/data/conformance.json" "$LEGACY_CONFORMANCE_SHA256" "conformance.json"
+  verify_sha "$here/test/data/html_conformance.json" "$LEGACY_HTML_SHA256" "html_conformance.json"
+  printf '%s\n' "$CONFORMANCE_REF" > "$pin"
+  rm -rf "$work"
+  echo "test/data/{conformance,html_conformance}.json derived from moxml/conformance at $CONFORMANCE_REF"
 }
 
-fetch_corpus conformance.json "$CONFORMANCE_SHA256"
-fetch_corpus html_conformance.json "$HTML_SHA256"
+fetch_legacy_views
 
 # The generated cross-runtime parity matrix comes from moxml/conformance
 # (moxml/conformance#3); the hand-maintained test/parity-matrix.json copy

@@ -26,12 +26,17 @@ Node 18+ (ESM), or any browser bundler that can resolve a `.wasm` asset.
 
 ## Version pinning
 
-The wasm bundle and the conformance corpus are pinned in
-`scripts/fetch-wasm.sh` (`CANON_RS_RELEASE`, `CANON_RS_CORPUS_REF` and their
-SHA-256 checksums). The pin in effect for the fetched bundle is recorded in
-`vendor/canon-wasm/.pin` and each corpus file's `test/data/.pin-*` marker.
-Bump the release pin (with its checksums) in one edit there; the package
-version follows the runtime, not the bundle release.
+The wasm bundle is pinned in `scripts/fetch-wasm.sh`
+(`CANON_RS_RELEASE` and its SHA-256 checksum). The conformance ledger
+views (`test/data/conformance.json`, `test/data/html_conformance.json`)
+are derived from the pinned `moxml/conformance` corpus with
+`tools/export_legacy_views.py` (`CONFORMANCE_REF` plus pinned SHA-256
+digests), and the generated parity matrix is fetched at the same ref
+(`PARITY_MATRIX_SHA256`). The pin in effect is recorded in
+`vendor/canon-wasm/.pin`, `test/data/.pin-legacy-views.json` and
+`test/.pin-parity-matrix.json`. Bump the pins (with their checksums) in
+one edit there; the package version follows the runtime, not the bundle
+release.
 
 ## Use
 
@@ -354,10 +359,10 @@ every semantic diff row's operations, differences, matches, statistics and
 equivalence, every deterministic CBOR row's canonical bytes, digest,
 equivalence and idempotence, and every RDFC-1.0 row's canonical N-Quads,
 digest, equivalence, idempotence and the test074 refusal) to the same
-answers the Ruby gem and the Rust crate assert. The corpus is fetched at
-the `CANON_RS_CORPUS_REF` canon-rs commit pin (`scripts/fetch-wasm.sh` —
-the v0.1.11 source tree plus the CBOR/RDFC corpus additions), and the
-vendored bundle is the `canon-wasm-0.1.11.tgz` release asset.
+answers the Ruby gem and the Rust crate assert. The corpus views are
+derived from the pinned `moxml/conformance` ref (`CONFORMANCE_REF` in
+`scripts/fetch-wasm.sh` — `tools/export_legacy_views.py`), and the
+vendored bundle is the pinned `canon-wasm-*` release asset.
 
 ## Development
 
