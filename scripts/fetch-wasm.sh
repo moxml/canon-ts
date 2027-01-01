@@ -29,8 +29,8 @@ LEGACY_HTML_SHA256="${LEGACY_HTML_SHA256:-c5c9e4dd6f50a02f7367e02e168cfa5e3bdc7c
 # tools/export_legacy_views.py, moxml/conformance#2) and the generated
 # parity matrix (dist/parity-matrix.json, moxml/conformance#3) are both
 # fetched/derived at this ref, never vendored.
-CONFORMANCE_REF="${CONFORMANCE_REF:-c1cca696a8d22df24edc62851aa960caaba3d13b}"
-PARITY_MATRIX_SHA256="${PARITY_MATRIX_SHA256:-df9499b03cbf2e29c5f789fdd4b90417e96cb47c412386795ffaa1ac50bc1a16}"
+CONFORMANCE_REF="${CONFORMANCE_REF:-2675f7f9797ecdb214548ffad895b87fc228bf19}"
+PARITY_MATRIX_SHA256="${PARITY_MATRIX_SHA256:-c2fc17f22e3469ee476d5ddacf34b0ffe809e13cbcf79c24fccb5685f4dc3c19}"
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
