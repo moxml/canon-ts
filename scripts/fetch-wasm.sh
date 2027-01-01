@@ -29,8 +29,8 @@ CONFORMANCE_SHA256="${CONFORMANCE_SHA256:-2c6c0488780f9393f49be5b1e8e85b19bae720
 HTML_SHA256="${HTML_SHA256:-6fcdac4fe3474aade1d07120297a741c833c211f6e8611234f42b4187cf067b5}"
 # moxml/conformance ref (moxml/conformance#3): the generated parity matrix
 # is fetched from dist/parity-matrix.json at this ref, never vendored.
-CONFORMANCE_REF="${CONFORMANCE_REF:-bbceefb1da65dc115b813209b191d26555613714}"
-PARITY_MATRIX_SHA256="${PARITY_MATRIX_SHA256:-8cff1ede8578fe42aa75077e486778e8d98a1863d805b0453de62add98f2f792}"
+CONFORMANCE_REF="${CONFORMANCE_REF:-95edf32ee14a7965f6fb76219b42f223189074f5}"
+PARITY_MATRIX_SHA256="${PARITY_MATRIX_SHA256:-b4816705c552bdd366a6559885b25c30d32ee8869f42dad1aefe8b2375d78e60}"
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
