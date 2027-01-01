@@ -2,3 +2,5 @@ node_modules/
 dist/
 vendor/canon-wasm/
 test/data/
+test/parity-matrix.json
+test/.pin-parity-matrix.json
