@@ -1,0 +1,6 @@
+# Keep the shared vector fixture and JSON files LF in every checkout.
+# Windows runners check out with core.autocrlf=true; the shared
+# canon-agent-payload-vectors/1 fixture is pinned by SHA-256 in
+# test/agent-payload.test.ts.
+test/fixtures/** text eol=lf
+*.json text eol=lf
