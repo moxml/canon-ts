@@ -4,3 +4,6 @@ vendor/canon-wasm/
 test/data/
 test/parity-matrix.json
 test/.pin-parity-matrix.json
+vendor/conformance/
+vendor/.pin-conformance-corpus.json
+conformance-report.json
