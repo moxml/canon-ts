@@ -1,6 +1,6 @@
 {
   "name": "@moxml/canon",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The canon contract — canonical forms, canonical digests and canonical-equivalence comparison for XML, JSON and HTML: the TypeScript runtime over the canon-rs wasm bundle",
   "type": "module",
   "license": "MIT",
