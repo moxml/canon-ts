@@ -364,6 +364,47 @@ derived from the pinned `moxml/conformance` ref (`CONFORMANCE_REF` in
 `scripts/fetch-wasm.sh` — `tools/export_legacy_views.py`), and the
 vendored bundle is the pinned `canon-wasm-*` release asset.
 
+### Conformance report (moxml-conformance-adapter/1)
+
+`scripts/conformance-adapter.mjs` is the Node adapter for the moxml conformance
+runner (moxml/conformance#2). It speaks `moxml-conformance-adapter/1` over
+newline-delimited JSON-RPC 2.0 on stdin/stdout, imports the built package
+(`dist/index.js`, so run `npm run build` first) and declares only the
+capabilities the shipped TypeScript surface implements: canonicalize, digest,
+verify, diff (structured and semantic), patch, merge, preimage, CBOR, RDFC-1.0
+and the streaming digest lane. YAML (refused in the wasm bundle), TOML, JSON-LD,
+packages, exclusive/subset C14N and `parse` are not declared, so the runner
+records those cases as capability skips rather than failures. The signing
+preimages (JCS preimage, JWK thumbprint, JWS signing input) are composed from
+the runtime's `jcsCanonicalize` / SHA-256 primitives.
+
+The corpus is pinned by `scripts/fetch-conformance-corpus.sh`
+(`CONFORMANCE_REF=e4b9895e5ff141adb0cdfefe66f39f139f126d13`, corpus 0.1.0,
+digest `sha256:f3a1dbb5c13f1cb419d6fc6b17554cd36a6c1a3fcaf7fea17f920615bb5add1b`),
+which extracts to `vendor/conformance` and records the pin in
+`vendor/.pin-conformance-corpus.json`. Run the report locally with:
+
+```bash
+npm run fetch:wasm
+npm ci
+npm run build
+bash scripts/fetch-conformance-corpus.sh
+python3 vendor/conformance/tools/conformance_runner.py \
+  --corpus vendor/conformance run \
+  --adapter "node scripts/conformance-adapter.mjs" \
+  --corpus-commit "$(git rev-parse HEAD)" \
+  --out conformance-report.json
+python3 vendor/conformance/tools/verify_report.py \
+  conformance-report.json --corpus vendor/conformance
+```
+
+`.github/workflows/conformance-report.yml` runs the same pinned report on pushes
+to `main`, pull requests and `workflow_dispatch`, verifies it and uploads the
+report as the `conformance-report` artifact. `publish.yml` gates the `publish`
+job on a `conformance-report` job running the same pinned corpus run and
+verification (zero failed cases), so a release cannot publish without a passing
+conformance report.
+
 ## Development
 
 ```bash

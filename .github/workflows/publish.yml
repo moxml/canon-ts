@@ -15,7 +15,44 @@ permissions:
   contents: read
 
 jobs:
+  # Release gate: a release is published only after the implementation has
+  # run the pinned moxml/conformance corpus with zero failed cases and the
+  # report passes verify_report.py (conformance-report.yml runs the same
+  # gate on pushes and pull requests).
+  conformance-report:
+    name: Conformance report (release gate)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run fetch:wasm
+      - run: npm ci
+      - run: npm run build
+      - run: bash scripts/fetch-conformance-corpus.sh
+      - name: Run conformance corpus
+        run: |
+          python3 vendor/conformance/tools/conformance_runner.py \
+            --corpus vendor/conformance \
+            run \
+            --adapter "node scripts/conformance-adapter.mjs" \
+            --corpus-commit "$GITHUB_SHA" \
+            --out conformance-report.json
+      - name: Verify report
+        run: |
+          python3 vendor/conformance/tools/verify_report.py \
+            conformance-report.json --corpus vendor/conformance
+      - name: Upload conformance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-report
+          path: conformance-report.json
+          if-no-files-found: warn
+
   publish:
+    needs: conformance-report
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
