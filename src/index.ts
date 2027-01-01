@@ -1317,3 +1317,227 @@ export async function createCanonicalStream(
     finish: () => wrap(() => stream.finish()),
   };
 }
+
+// -- agent-payload helpers (moxml/canon#480, canon-ts#20) -----------------
+//
+// canon-rs implements the agent-payload canonicalization helpers in
+// Rust (`canon_rs::agent_payload`), but the v0.1.13 wasm face does not
+// export them. These wrappers compose the same helpers over the bundle's
+// exported primitives — `jcs_canonicalize`, `canonical_digest` for JSON
+// (SHA-256 of the JCS form), `cbor_canonical_form` /
+// `cbor_canonical_digest` — plus the RFC 7515 Section 2 base64url encoder
+// and RFC 7638 JWK member selection in TypeScript. They produce
+// byte-identical results to `Canon::AgentPayload` /
+// `canon_rs::agent_payload` (pinned by the shared
+// canon-agent-payload-vectors/1 fixture) and can switch to direct wasm
+// exports if canon-rs later exposes them.
+
+const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const utf8Encoder = new TextEncoder();
+const utf8FatalDecoder = new TextDecoder("utf-8", { fatal: true });
+
+/** Required JWK members per `kty`, in RFC 7638 Section 3.2 lexicographic
+ * order (RFC 7518 for RSA/EC/oct, RFC 8037 Section 2 for OKP). */
+const JWK_REQUIRED_MEMBERS: Record<string, readonly string[]> = {
+  RSA: ["e", "kty", "n"],
+  EC: ["crv", "kty", "x", "y"],
+  OKP: ["crv", "kty", "x"],
+  oct: ["k", "kty"],
+};
+
+function bytesOf(input: Uint8Array | number[]): Uint8Array {
+  return input instanceof Uint8Array ? input : Uint8Array.from(input);
+}
+
+function base64url(bytes: Uint8Array): string {
+  const out: string[] = [];
+  const length = bytes.length;
+  let index = 0;
+  while (index + 2 < length) {
+    const a = bytes[index] ?? 0;
+    const b = bytes[index + 1] ?? 0;
+    const c = bytes[index + 2] ?? 0;
+    const n = (a << 16) | (b << 8) | c;
+    out.push(
+      BASE64URL_ALPHABET[(n >> 18) & 63] ?? "",
+      BASE64URL_ALPHABET[(n >> 12) & 63] ?? "",
+      BASE64URL_ALPHABET[(n >> 6) & 63] ?? "",
+      BASE64URL_ALPHABET[n & 63] ?? "",
+    );
+    index += 3;
+  }
+  const remaining = length - index;
+  if (remaining === 1) {
+    const a = bytes[index] ?? 0;
+    const n = a << 16;
+    out.push(
+      BASE64URL_ALPHABET[(n >> 18) & 63] ?? "",
+      BASE64URL_ALPHABET[(n >> 12) & 63] ?? "",
+    );
+  } else if (remaining === 2) {
+    const a = bytes[index] ?? 0;
+    const b = bytes[index + 1] ?? 0;
+    const n = (a << 16) | (b << 8);
+    out.push(
+      BASE64URL_ALPHABET[(n >> 18) & 63] ?? "",
+      BASE64URL_ALPHABET[(n >> 12) & 63] ?? "",
+      BASE64URL_ALPHABET[(n >> 6) & 63] ?? "",
+    );
+  }
+  return out.join("");
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let index = 0; index < bytes.length; index += 1) {
+    bytes[index] = parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+function decodeUtf8(bytes: Uint8Array | number[]): string {
+  try {
+    return utf8FatalDecoder.decode(bytesOf(bytes));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new CanonError(`JSON text must be valid UTF-8: ${detail}`);
+  }
+}
+
+function jwsHeaderPreimage(headerJson: string): string {
+  const header = wasmJcsCanonicalize(headerJson);
+  if (!header.startsWith("{")) {
+    throw new CanonError("JSON parse error: JWS header must be a JSON object");
+  }
+  return header;
+}
+
+function jwkThumbprintMembers(canonicalJwk: string): Record<string, string> {
+  if (!canonicalJwk.startsWith("{")) {
+    throw new CanonError("JSON parse error: JWK must be a JSON object");
+  }
+  const jwk = JSON.parse(canonicalJwk) as Record<string, unknown>;
+  const kty = jwk["kty"];
+  if (typeof kty !== "string") {
+    throw new CanonError(
+      kty === undefined
+        ? 'JSON parse error: JWK member "kty" is required'
+        : 'JSON parse error: JWK member "kty" must be a string',
+    );
+  }
+  const required = JWK_REQUIRED_MEMBERS[kty];
+  if (required === undefined) {
+    throw new CanonError(`JSON parse error: Unsupported JWK kty: ${JSON.stringify(kty)}`);
+  }
+  const members: Record<string, string> = {};
+  for (const name of required) {
+    const value = jwk[name];
+    if (typeof value !== "string" || value.length === 0) {
+      throw new CanonError(
+        value === undefined
+          ? `JSON parse error: JWK ${kty} member ${JSON.stringify(name)} is required`
+          : `JSON parse error: JWK ${kty} member ${JSON.stringify(name)} must be a non-empty string`,
+      );
+    }
+    members[name] = value;
+  }
+  return members;
+}
+
+function jwkThumbprintPreimageSync(jwkJson: string): string {
+  const canonical = wasmJcsCanonicalize(jwkJson);
+  const members = jwkThumbprintMembers(canonical);
+  return wasmJcsCanonicalize(JSON.stringify(members));
+}
+
+/** The strict RFC 8785 JCS preimage of an agent payload (JSON text):
+ * refuses duplicate keys, lone surrogates, non-finite numbers, integers
+ * beyond 2^53 and malformed JSON with a CanonError. Composes the bundle's
+ * `jcs_canonicalize` face (`Canon::AgentPayload.jcs_preimage` /
+ * `canon_rs::agent_payload::jcs_preimage`). */
+export async function agentPayloadJcsPreimage(json: string): Promise<string> {
+  return jcsCanonicalize(json);
+}
+
+/** The strict JCS preimage of a UTF-8 JSON payload supplied as raw
+ * bytes; invalid UTF-8 is refused with a CanonError before parsing. */
+export async function agentPayloadJcsPreimageBytes(
+  bytes: Uint8Array | number[],
+): Promise<string> {
+  await init();
+  return wrap(() => wasmJcsCanonicalize(decodeUtf8(bytes)));
+}
+
+/** Lowercase SHA-256 hex digest of the JCS preimage of an agent payload
+ * (JSON text). */
+export async function agentPayloadDigest(json: string): Promise<string> {
+  await init();
+  return wrap(() => wasmCanonicalDigest("json", json));
+}
+
+/** RFC 8949 Section 4.2.1 deterministic encoding of a CBOR claim
+ * (delegates to `cborCanonicalForm`). */
+export async function agentPayloadCborCanonicalForm(
+  input: Uint8Array | number[],
+): Promise<Uint8Array> {
+  return cborCanonicalForm(input);
+}
+
+/** Lowercase SHA-256 hex digest of the deterministic CBOR encoding of
+ * a CBOR claim (delegates to `cborCanonicalDigest`). */
+export async function agentPayloadCborDigest(input: Uint8Array | number[]): Promise<string> {
+  return cborCanonicalDigest(input);
+}
+
+/** RFC 7515 Section 5.1 JWS signing input with a JSON payload:
+ * `BASE64URL(UTF8(JCS(header))) || '.' || BASE64URL(UTF8(JCS(payload)))`.
+ * Both arguments are JSON text; the header must be a JSON object. */
+export async function agentPayloadJwsSigningInput(
+  headerJson: string,
+  payloadJson: string,
+): Promise<string> {
+  await init();
+  return wrap(() => {
+    const header = jwsHeaderPreimage(headerJson);
+    const payload = wasmJcsCanonicalize(payloadJson);
+    return `${base64url(utf8Encoder.encode(header))}.${base64url(utf8Encoder.encode(payload))}`;
+  });
+}
+
+/** RFC 7515 Section 5.1 JWS signing input with a raw-octet payload:
+ * `BASE64URL(UTF8(JCS(header))) || '.' || BASE64URL(payload)`. */
+export async function agentPayloadJwsSigningInputBytes(
+  headerJson: string,
+  payloadBytes: Uint8Array | number[],
+): Promise<string> {
+  await init();
+  return wrap(() => {
+    const header = jwsHeaderPreimage(headerJson);
+    return `${base64url(utf8Encoder.encode(header))}.${base64url(bytesOf(payloadBytes))}`;
+  });
+}
+
+/** RFC 7638 Section 3 step-1 canonical JSON preimage of a JWK
+ * thumbprint: the JCS object holding only the required members for the
+ * key's `kty` (RSA/EC/OKP/oct). */
+export async function agentPayloadJwkThumbprintPreimage(jwkJson: string): Promise<string> {
+  await init();
+  return wrap(() => jwkThumbprintPreimageSync(jwkJson));
+}
+
+/** RFC 7638 JWK thumbprint: the unpadded base64url SHA-256 digest of
+ * `agentPayloadJwkThumbprintPreimage(jwkJson)`. */
+export async function agentPayloadJwkThumbprint(jwkJson: string): Promise<string> {
+  await init();
+  return wrap(() => {
+    const preimage = jwkThumbprintPreimageSync(jwkJson);
+    const digest = wasmCanonicalDigest("json", preimage);
+    return base64url(hexToBytes(digest));
+  });
+}
+
+/** RFC 7515 Section 2 base64url without padding (synchronous pure
+ * helper). */
+export function agentPayloadBase64url(input: Uint8Array | number[]): string {
+  return base64url(bytesOf(input));
+}
