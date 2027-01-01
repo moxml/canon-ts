@@ -110,7 +110,11 @@ const rawVectors = await readFile(
   new URL("./fixtures/agent_payload/vectors.json", import.meta.url),
   "utf8",
 );
-const vectors = JSON.parse(rawVectors) as Vectors;
+// Hash the fixture with LF line endings regardless of the checkout's
+// core.autocrlf conversion (Windows runners rewrite LF to CRLF on
+// checkout unless .gitattributes pins eol=lf).
+const vectorsSource = rawVectors.replace(/\r\n/g, "\n");
+const vectors = JSON.parse(vectorsSource) as Vectors;
 
 const utf8Bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 const hexBytes = (hex: string): Uint8Array =>
@@ -163,8 +167,9 @@ describe("agent-payload vectors fixture", () => {
   it("is the shared canon-agent-payload-vectors/1 fixture", () => {
     expect(vectors.schema).toBe("canon-agent-payload-vectors/1");
     expect(vectors.provenance).toBe("PROVENANCE.md");
-    // Byte-identical to canon-rs tests/fixtures/agent_payload/vectors.json.
-    expect(sha256Hex(rawVectors)).toBe(
+    // Byte-identical to canon-rs tests/fixtures/agent_payload/vectors.json
+    // (hashed with LF line endings so a CRLF checkout cannot change it).
+    expect(sha256Hex(vectorsSource)).toBe(
       "f9fb700429406289c95fa872902ef5f910588df44fa66bc07dfc95a1e2da10f2",
     );
   });
