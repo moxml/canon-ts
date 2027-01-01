@@ -1,12 +1,14 @@
 // Cross-runtime canonical identity (moxml/canon-rs#6): the corpus's
-// `digests`, `patch`, `streaming_digests`, `semantic_diff`,
-// `cbor_canonical` and `rdfc_canonical` sections driven through the wasm
-// bundle. Ruby, Rust, Python and TypeScript must hash the same canonical
-// bytes for every case, emit/apply the same patches, stream the same
-// digests, derive the same semantic operations, differences and matches
-// and canonicalize the same CBOR and N-Quads documents; this suite pins
-// the TypeScript side to the same corpus the Rust conformance suite and
-// the Ruby identity script assert.
+// `digests`, `xml_excl_c14n`, `xml_c14n_subset`, `patch`,
+// `streaming_digests`, `semantic_diff`, `cbor_canonical` and
+// `rdfc_canonical` sections driven through the wasm bundle. Ruby, Rust,
+// Python and TypeScript must hash the same canonical bytes and
+// canonicalize the same XML nodes for every case, emit/apply the same
+// patches, stream the same digests, derive the same semantic
+// operations, differences and matches and canonicalize the same CBOR
+// and N-Quads documents; this suite pins the TypeScript side to the
+// same corpus the Rust conformance suite and the Ruby identity script
+// assert.
 import { describe, expect, it, beforeAll } from "vitest";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -33,6 +35,8 @@ import {
   rubyCanonicalForm,
   semanticDiffOptions,
   semanticEquivalent,
+  xmlC14nSubset,
+  xmlExclusiveC14n,
 } from "../src/index";
 
 const data = new URL("./data/", import.meta.url);
@@ -332,6 +336,44 @@ describe("canonical identity: RDFC-1.0", () => {
       expect(diff.equivalent).toBe(true);
       expect(diff.isEquivalent()).toBe(true);
       expect(diff.differences).toEqual([]);
+    });
+  }
+});
+
+describe("canonical identity: exclusive C14N and subset canonicalization", () => {
+  const exclusive = corpus.xml_excl_c14n ?? {};
+  const subset = corpus.xml_c14n_subset ?? {};
+
+  it("the corpus carries the exclusive and subset C14N sections", () => {
+    expect(Object.keys(exclusive).length).toBeGreaterThanOrEqual(70);
+    expect(Object.keys(subset).length).toBeGreaterThanOrEqual(45);
+  });
+
+  for (const [name, c] of Object.entries(exclusive)) {
+    it(`exclusive/${name}`, async () => {
+      const run = () =>
+        xmlExclusiveC14n(c.input, {
+          withComments: c.with_comments ?? false,
+          inclusiveNsPrefixes: c.inclusive_ns_prefixes ?? [],
+          xpath: c.xpath ?? null,
+        });
+      if (c.error) {
+        await expect(run()).rejects.toBeInstanceOf(CanonError);
+        return;
+      }
+      expect(await run()).toBe(c.canonical);
+    });
+  }
+
+  for (const [name, c] of Object.entries(subset)) {
+    it(`subset/${name}`, async () => {
+      const run = () =>
+        xmlC14nSubset(c.input, c.xpath, { withComments: c.with_comments ?? false });
+      if (c.error) {
+        await expect(run()).rejects.toBeInstanceOf(CanonError);
+        return;
+      }
+      expect(await run()).toBe(c.canonical);
     });
   }
 });
