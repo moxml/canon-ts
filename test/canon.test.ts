@@ -21,8 +21,16 @@ import {
   equivalent,
   init,
   jcsCanonicalize,
+  jsonlCanonicalDigest,
+  jsonlCanonicalForm,
+  jsonlDigests,
+  jsonlEquivalent,
+  jsonldCanonicalDigest,
+  jsonldCanonicalRdf,
+  jsonldEquivalent,
   merge,
   mergeGenerate,
+  mergeOptions,
   mergePatch,
   patchApply,
   patchGenerate,
@@ -36,6 +44,12 @@ import {
   semanticDiffOptions,
   semanticEquivalent,
   version,
+  xmlC14nSubset,
+  xmlExclusiveC14n,
+  yamlMultidocCanonicalDigest,
+  yamlMultidocCanonicalForm,
+  yamlMultidocDigests,
+  yamlMultidocEquivalent,
   type CanonicalizeOptions,
   type Format,
   type Profile,
@@ -56,6 +70,8 @@ interface Case {
   equivalent?: boolean;
   results?: Record<string, boolean | string>;
   differences?: { path: string; code: string }[];
+  xpath?: string;
+  inclusive_ns_prefixes?: string[];
 }
 
 const data = new URL("./data/", import.meta.url);
@@ -105,6 +121,135 @@ describe("XML C14N", () => {
 
   it("returns the canonical bytes", async () => {
     expect(new TextDecoder().decode(await canonicalBytes("xml", "<r/>"))).toBe("<r></r>");
+  });
+});
+
+describe("exclusive C14N", () => {
+  for (const [name, c] of Object.entries(corpus.xml_excl_c14n ?? {})) {
+    it(name, async () => {
+      const run = () =>
+        xmlExclusiveC14n(c.input!, {
+          withComments: c.with_comments,
+          inclusiveNsPrefixes: c.inclusive_ns_prefixes,
+          xpath: c.xpath ?? null,
+        });
+      if (c.error) {
+        await expect(run()).rejects.toBeInstanceOf(CanonError);
+        return;
+      }
+      expect(await run()).toBe(c.canonical);
+    });
+  }
+
+  it("canonicalizes with the default options", async () => {
+    expect(await xmlExclusiveC14n("<r/>")).toBe("<r></r>");
+    expect(await xmlExclusiveC14n('<r xmlns="urn:d"><c/></r>')).toBe('<r xmlns="urn:d"><c></c></r>');
+    expect(await xmlExclusiveC14n('<r xmlns:a="urn:a" xmlns:b="urn:b"><x/></r>')).toBe(
+      "<r><x></x></r>",
+    );
+    expect(await xmlExclusiveC14n("<r><!-- c -->x</r>")).toBe("<r>x</r>");
+    expect(await xmlExclusiveC14n("<r><!-- c -->x</r>", { withComments: true })).toBe(
+      "<r><!-- c -->x</r>",
+    );
+  });
+
+  it("matches InclusiveNamespaces prefix list tokens", async () => {
+    const xml = '<r xmlns:a="urn:a" xmlns:b="urn:b"><x/></r>';
+    expect(await xmlExclusiveC14n(xml, { inclusiveNsPrefixes: ["a"] })).toBe(
+      '<r xmlns:a="urn:a"><x></x></r>',
+    );
+    // A trailing ':' is spelling, as in Ruby.
+    expect(await xmlExclusiveC14n(xml, { inclusiveNsPrefixes: ["a:"] })).toBe(
+      '<r xmlns:a="urn:a"><x></x></r>',
+    );
+    // Each entry is compared verbatim against namespace prefixes.
+    expect(await xmlExclusiveC14n(xml, { inclusiveNsPrefixes: ["a b"] })).toBe("<r><x></x></r>");
+    expect(await xmlExclusiveC14n(xml, { inclusiveNsPrefixes: ["nosuch"] })).toBe(
+      "<r><x></x></r>",
+    );
+    expect(
+      await xmlExclusiveC14n('<a:r xmlns:a="urn:a" xmlns="urn:d"><a:c/></a:r>', {
+        inclusiveNsPrefixes: ["#default"],
+      }),
+    ).toBe('<a:r xmlns="urn:d" xmlns:a="urn:a"><a:c></a:c></a:r>');
+  });
+
+  it("selects subsets with XPath expressions", async () => {
+    // The W3C selection idiom and a generic XPath expression.
+    expect(
+      await xmlExclusiveC14n('<root xmlns:x="urn:x"><a/><x:b><x:c/></x:b><x:d/></root>', {
+        xpath: "<XPath xmlns:x=\"urn:x\">(//. | //@* | //namespace::*)[ancestor-or-self::x:b]</XPath>",
+      }),
+    ).toBe('<x:b xmlns:x="urn:x"><x:c></x:c></x:b>');
+    expect(
+      await xmlExclusiveC14n("<root><keep>1</keep><drop>2</drop></root>", {
+        xpath: "<XPath>(//. | //@* | //namespace::*)[self::text() and parent::keep]</XPath>",
+      }),
+    ).toBe("1");
+    expect(await xmlExclusiveC14n("<root><a>1</a><b>2</b></root>", { xpath: "//b" })).toBe(
+      "<b>2</b>",
+    );
+    // An unmatched expression canonicalizes the whole document.
+    expect(await xmlExclusiveC14n("<root><a>1</a></root>", { xpath: "//nonexistent" })).toBe(
+      "<root><a>1</a></root>",
+    );
+  });
+
+  it("refuses relative namespace URIs and bad XPath predicates", async () => {
+    await expect(xmlExclusiveC14n('<root xmlns:bad="relative/uri"/>')).rejects.toThrow(
+      /Relative namespace URI/,
+    );
+    await expect(
+      xmlExclusiveC14n("<r><a/></r>", {
+        xpath: "<XPath>(//. | //@* | //namespace::*)[self::text(]</XPath>",
+      }),
+    ).rejects.toBeInstanceOf(CanonError);
+    await expect(
+      xmlExclusiveC14n("<r><a/></r>", {
+        xpath: "<XPath>(//. | //@* | //namespace::*)[foo()]</XPath>",
+      }),
+    ).rejects.toThrow(/foo\(\)/);
+  });
+});
+
+describe("C14N subset canonicalization", () => {
+  for (const [name, c] of Object.entries(corpus.xml_c14n_subset ?? {})) {
+    it(name, async () => {
+      const run = () => xmlC14nSubset(c.input!, c.xpath!, { withComments: c.with_comments });
+      if (c.error) {
+        await expect(run()).rejects.toBeInstanceOf(CanonError);
+        return;
+      }
+      expect(await run()).toBe(c.canonical);
+    });
+  }
+
+  it("canonicalizes node-set subsets with the C14N processing model", async () => {
+    expect(await xmlC14nSubset("<root><a>1</a><b>2</b></root>", "//b")).toBe("<b>2</b>");
+    // Whitespace-only text is dropped.
+    expect(await xmlC14nSubset("<root>  <a>1</a>  </root>", "//a")).toBe("<a>1</a>");
+    // An element outside the node set still renders its in-set attributes bare.
+    expect(await xmlC14nSubset('<root><x id="1">t</x></root>', "//@id")).toBe(' id="1"');
+    expect(
+      await xmlC14nSubset(
+        '<a xml:base="http://example.org/a/"><c xml:base="/abs/x"><d>t</d></c></a>',
+        "//d",
+      ),
+    ).toBe('<d xml:base="http://example.org/abs/x">t</d>');
+  });
+
+  it("keeps comments only on request", async () => {
+    const xml = "<root><a><!-- inner -->text</a></root>";
+    expect(await xmlC14nSubset(xml, "//a")).toBe("<a>text</a>");
+    expect(await xmlC14nSubset(xml, "//a", { withComments: true })).toBe(
+      "<a><!-- inner -->text</a>",
+    );
+  });
+
+  it("refuses relative namespace URIs", async () => {
+    await expect(
+      xmlC14nSubset('<root xmlns:bad="relative/uri"><b/></root>', "//b"),
+    ).rejects.toThrow(/Relative namespace URI/);
   });
 });
 
@@ -708,6 +853,302 @@ describe("patch and merge", () => {
     );
     await expect(patchApply("xml", "<doc/>", "<patch/>")).rejects.toThrow(/must have a <diff> root/);
     await expect(merge("json", "{", "{}", "{}")).rejects.toBeInstanceOf(CanonError);
+  });
+});
+
+describe("XML and HTML three-way merge", () => {
+  it("composes disjoint XML edits into canonical XML", async () => {
+    const result = await merge(
+      "xml",
+      "<doc><a>1</a><b>2</b></doc>",
+      "<doc><a>10</a><b>2</b></doc>",
+      "<doc><a>1</a><b>20</b></doc>",
+    );
+    expect(result.clean).toBe(true);
+    expect(result.conflicts).toEqual([]);
+    expect(result.merged).toBe("<doc><a>10</a><b>20</b></doc>");
+    expect(result.merged).toBe(await canonicalForm("xml", result.merged));
+  });
+
+  it("keeps comments and applies one-sided XML changes", async () => {
+    const result = await merge(
+      "xml",
+      "<doc><!-- keep --><a>1</a></doc>",
+      "<doc><!-- keep --><a>10</a></doc>",
+      "<doc><!-- keep --><a>1</a></doc>",
+    );
+    expect(result.clean).toBe(true);
+    expect(result.merged).toBe("<doc><!-- keep --><a>10</a></doc>");
+  });
+
+  it("reports XML value conflicts with selector paths and keeps ours", async () => {
+    const result = await merge(
+      "xml",
+      "<doc><a>1</a></doc>",
+      "<doc><a>2</a></doc>",
+      "<doc><a>3</a></doc>",
+    );
+    expect(result.clean).toBe(false);
+    expect(result.merged).toBe("<doc><a>2</a></doc>");
+    expect(result.conflicts).toEqual([
+      { path: "doc/a/text()[1]", reason: "value", base: "1", ours: "2", theirs: "3" },
+    ]);
+  });
+
+  it("aligns XML elements by xml:id across moves and edits", async () => {
+    const result = await merge(
+      "xml",
+      '<doc><item xml:id="a">1</item><item xml:id="b">2</item><item xml:id="c">3</item></doc>',
+      '<doc><item xml:id="c">3</item><item xml:id="a">1</item><item xml:id="b">2</item></doc>',
+      '<doc><item xml:id="a">10</item><item xml:id="b">2</item><item xml:id="c">3</item></doc>',
+    );
+    expect(result.clean).toBe(true);
+    expect(result.merged).toBe(
+      '<doc><item xml:id="c">3</item><item xml:id="a">10</item><item xml:id="b">2</item></doc>',
+    );
+  });
+
+  it("selects the identity attribute with mergeOptions", async () => {
+    const base = '<doc><item id="a">1</item><item id="b">2</item></doc>';
+    const ours = '<doc><item id="b">2</item><item id="a">1</item></doc>';
+    const theirs = '<doc><item id="a">10</item><item id="b">2</item></doc>';
+    // Without the option, `id` is an ordinary attribute (XML default is xml:id).
+    const positional = await merge("xml", base, ours, theirs);
+    expect(positional.clean).toBe(false);
+    const aligned = await mergeOptions("xml", base, ours, theirs, { identityAttribute: "id" });
+    expect(aligned.clean).toBe(true);
+    expect(aligned.merged).toBe('<doc><item id="b">2</item><item id="a">10</item></doc>');
+    // The same options can be passed to merge; empty string disables identity alignment.
+    expect(await merge("xml", base, ours, theirs, { identityAttribute: "id" })).toEqual(aligned);
+    const disabled = await mergeOptions(
+      "xml",
+      '<doc><item xml:id="a">1</item><item xml:id="b">2</item></doc>',
+      '<doc><item xml:id="b">2</item><item xml:id="a">1</item></doc>',
+      '<doc><item xml:id="a">10</item><item xml:id="b">2</item></doc>',
+      { identityAttribute: "" },
+    );
+    expect(disabled.clean).toBe(false);
+  });
+
+  it("merges HTML and HTML4/HTML5 documents", async () => {
+    const clean = await merge(
+      "html",
+      "<html><body><p>a</p><div>b</div></body></html>",
+      "<html><body><p>A</p><div>b</div></body></html>",
+      "<html><body><p>a</p><div>B</div></body></html>",
+    );
+    expect(clean.clean).toBe(true);
+    expect(clean.merged).toBe("<html><head></head><body><p>A</p> <div>B</div></body></html>");
+    const conflict = await merge(
+      "html",
+      "<html><body><p>a</p></body></html>",
+      "<html><body><p>ours</p></body></html>",
+      "<html><body><p>theirs</p></body></html>",
+    );
+    expect(conflict.clean).toBe(false);
+    expect(conflict.merged).toBe("<html><head></head><body><p>ours</p></body></html>");
+    expect(conflict.conflicts).toEqual([
+      { path: "html/body/p/text()[1]", reason: "value", base: "a", ours: "ours", theirs: "theirs" },
+    ]);
+    expect((await merge("html4", "<p>a</p>", "<p>b</p>", "<p>b</p>")).clean).toBe(true);
+    expect(
+      (
+        await merge(
+          "html5",
+          "<!DOCTYPE html><p>a</p>",
+          "<!DOCTYPE html><p>b</p>",
+          "<!DOCTYPE html><p>b</p>",
+        )
+      ).clean,
+    ).toBe(true);
+  });
+
+  it("refuses malformed XML, bad merge options and YAML", async () => {
+    await expect(merge("xml", "<a>", "<a/>", "<a/>")).rejects.toBeInstanceOf(CanonError);
+    await expect(merge("yaml", "a: 1\n", "a: 2\n", "a: 3\n")).rejects.toThrow(
+      /yaml is not available in the wasm bundle/,
+    );
+    await expect(
+      mergeOptions("json", "{}", "{}", "{}", {
+        identityAttribute: 5 as unknown as string,
+      }),
+    ).rejects.toThrow(/identity_attribute must be a string or null/);
+  });
+});
+
+describe("JSON Lines and YAML multi-document streams", () => {
+  it("canonicalizes zero records", async () => {
+    expect(await jsonlCanonicalForm("")).toBe("");
+    const empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    expect(await jsonlCanonicalDigest("")).toBe(empty);
+    expect(await jsonlCanonicalDigest("", { sorted: true })).toBe(empty);
+    expect(await jsonlDigests("")).toEqual([]);
+    expect(await jsonlEquivalent("", "")).toBe(true);
+    expect(await jsonlEquivalent("", "", { sorted: true })).toBe(true);
+  });
+
+  it("matches single-record JSON canonical form and digest", async () => {
+    for (const line of [
+      '{"b":1,"a":2}',
+      '[1, 2, {"z": null, "y": true}]',
+      '"hello"',
+      "123",
+      "null",
+      '  { "a" : 1 }  ',
+    ]) {
+      const form = await canonicalForm("json", line);
+      const digest = await canonicalDigest("json", line);
+      for (const input of [line, `${line}\n`]) {
+        expect(await jsonlCanonicalDigest(input)).toBe(digest);
+        expect(await jsonlCanonicalForm(input)).toBe(`${form}\n`);
+      }
+      expect(await jsonlDigests(line)).toEqual([digest]);
+      expect(await jsonlCanonicalDigest(line, { sorted: true })).toBe(digest);
+      expect(await jsonlEquivalent(line, `${line}\n`)).toBe(true);
+    }
+  });
+
+  it("canonicalizes many records and digests the line-joined stream", async () => {
+    const input = '{"b":1,"a":2}\n[3, 2]\n"x"\n';
+    expect(await jsonlCanonicalForm(input)).toBe('{"a":2,"b":1}\n[3,2]\n"x"\n');
+    expect(await jsonlCanonicalDigest(input)).toBe(
+      "2100a5fed506dc7ed1a88b51b5c45f67041668e004ba0434f8c384f6227430af",
+    );
+    // A trailing newline does not change the canonical form or digest.
+    const compact = '{"a":1}\n{"a":2}';
+    expect(await jsonlCanonicalForm(compact)).toBe(await jsonlCanonicalForm(`${compact}\n`));
+    expect(await jsonlCanonicalDigest(compact)).toBe(
+      "35a4bed300476fba01ebdfc26d809fe0945ce1d3a67f242fa1ec327e727b8279",
+    );
+    expect(await jsonlCanonicalDigest("1\n2\n3")).toBe(
+      "ad53e8806d17c82d38902738d1d47d96bddaade27513466322efa0f793149dd0",
+    );
+    expect(await jsonlDigests('{"b":1,"a":2}\n[3,2]\n')).toEqual([
+      await canonicalDigest("json", '{"b":1,"a":2}'),
+      await canonicalDigest("json", "[3,2]"),
+    ]);
+  });
+
+  it("normalizes CRLF and keeps the canonical stream idempotent", async () => {
+    const crlf = '{"a":1}\r\n{"a":2}\r\n';
+    const lf = '{"a":1}\n{"a":2}\n';
+    expect(await jsonlCanonicalForm(crlf)).toBe(lf);
+    expect(await jsonlCanonicalDigest(crlf)).toBe(await jsonlCanonicalDigest(lf));
+    expect(await jsonlEquivalent(crlf, lf)).toBe(true);
+    expect(await jsonlCanonicalForm('{"a":1}\r\n{"a":2}\r')).toBe(lf);
+    const input = '{"b":1,"a":2}\n[3, 2]\n"x"\n';
+    const canonical = await jsonlCanonicalForm(input);
+    expect(await jsonlCanonicalDigest(canonical)).toBe(await jsonlCanonicalDigest(input));
+  });
+
+  it("supports sorted-set mode", async () => {
+    const orderA = "3\n1\n2\n";
+    const orderB = "2\n3\n1\n";
+    expect(await jsonlEquivalent(orderA, orderB)).toBe(false);
+    expect(await jsonlCanonicalDigest(orderA)).not.toBe(await jsonlCanonicalDigest(orderB));
+    expect(await jsonlCanonicalForm(orderA, { sorted: true })).toBe("1\n2\n3\n");
+    expect(await jsonlCanonicalForm(orderB, { sorted: true })).toBe("1\n2\n3\n");
+    expect(await jsonlCanonicalDigest(orderA, { sorted: true })).toBe(
+      "ad53e8806d17c82d38902738d1d47d96bddaade27513466322efa0f793149dd0",
+    );
+    expect(await jsonlEquivalent(orderA, orderB, { sorted: true })).toBe(true);
+    // Sorted-set mode is a multiset: duplicates are preserved.
+    expect(await jsonlCanonicalForm("2\n1\n2\n", { sorted: true })).toBe("1\n2\n2\n");
+    expect(await jsonlEquivalent("1\n2\n", "2\n2\n", { sorted: true })).toBe(false);
+    // Sorted order is bytewise: `10` sorts before `2`; `"` (0x22) before `1` (0x31).
+    expect(await jsonlCanonicalForm("2\n10\n", { sorted: true })).toBe("10\n2\n");
+    expect(await jsonlCanonicalForm('1\n"b"\n', { sorted: true })).toBe('"b"\n1\n');
+  });
+
+  it("refuses malformed records with the line number", async () => {
+    await expect(jsonlCanonicalForm('{"a":1}\n{oops\n')).rejects.toThrow(
+      /JSON Lines parse error on line 2/,
+    );
+    await expect(jsonlCanonicalForm('{"a":1,"a":2}\n')).rejects.toThrow(/duplicate key "a"/);
+    await expect(jsonlCanonicalForm("1\n   \n2\n")).rejects.toThrow(/line 2/);
+    await expect(jsonlCanonicalForm("1\n\n")).rejects.toThrow(/line 2/);
+    await expect(jsonlEquivalent("1\n", "nope\n")).rejects.toBeInstanceOf(CanonError);
+  });
+
+  it("exposes the YAML multi-document wrappers with the wasm YAML refusal", async () => {
+    const refusal = /yaml is not available in the wasm bundle/;
+    await expect(yamlMultidocCanonicalForm("a: 1\n---\nb: 2\n")).rejects.toThrow(refusal);
+    await expect(yamlMultidocCanonicalDigest("a: 1\n")).rejects.toThrow(refusal);
+    await expect(yamlMultidocDigests("a: 1\n")).rejects.toThrow(refusal);
+    await expect(yamlMultidocEquivalent("a: 1\n", "a: 1\n")).rejects.toThrow(refusal);
+  });
+});
+
+describe("JSON-LD 1.1", () => {
+  const simple =
+    '{"@context":{"ex":"http://example.org/"},"@id":"http://example.org/a","ex:name":"Alice"}';
+
+  it("expands and canonicalizes to RDFC-1.0 canonical N-Quads", async () => {
+    const expected = '<http://example.org/a> <http://example.org/name> "Alice" .\n';
+    expect(await jsonldCanonicalRdf(simple)).toBe(expected);
+    const digest = createHash("sha256").update(expected, "utf8").digest("hex");
+    expect(await jsonldCanonicalDigest(simple)).toBe(digest);
+    expect(await jsonldCanonicalDigest(simple)).toBe(
+      "25004c257c0e7f52a66392c785deafc1d8e8826dfda0cc3796df1bce05b6cf00",
+    );
+    // The canonical N-Quads form is already RDFC-1.0 canonical (a fixed point).
+    expect(await rdfcCanonicalize(expected)).toBe(expected);
+  });
+
+  it("pins integer, empty-list and @json literal canonical forms", async () => {
+    const integer = '{"@context":{"chem":"http://example/chem#"},"chem:protons":12}';
+    expect(await jsonldCanonicalRdf(integer)).toBe(
+      '_:c14n0 <http://example/chem#protons> "12"^^<http://www.w3.org/2001/XMLSchema#integer> .\n',
+    );
+    expect(await jsonldCanonicalDigest(integer)).toBe(
+      "9952c019ab9f0b3a4b4f6ee0b5a352d79c00511ca945131a8506b99d59f3ae05",
+    );
+    const emptyList =
+      '{"@context":{"ex":"http://example.org/"},"@id":"http://example.org/a","ex:list":{"@list":[]}}';
+    expect(await jsonldCanonicalRdf(emptyList)).toBe(
+      '<http://example.org/a> <http://example.org/list> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .\n',
+    );
+    expect(await jsonldCanonicalDigest(emptyList)).toBe(
+      "238b9023f43709a693c530cfafb16dc165b7c0ed9a0a86d64dc98e1d18b40db9",
+    );
+    // W3C JSON-LD 1.1 API Recommendation, Section 8.6 Example 22.
+    const jsonLiteral =
+      '{"@context":{"@version":1.1,"e":{"@id":"http://example.org/vocab#json","@type":"@json"}},"e":[56.0,{"d":true,"10":null,"1":[]}]}';
+    expect(await jsonldCanonicalRdf(jsonLiteral)).toBe(
+      '_:c14n0 <http://example.org/vocab#json> "[56,{\\"1\\":[],\\"10\\":null,\\"d\\":true}]"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .\n',
+    );
+  });
+
+  it("compares RDF datasets under blank-node relabeling and property order", async () => {
+    const first =
+      '{"@context":{"ex":"http://example.org/"},"ex:knows":[{"@id":"_:a"},{"@id":"_:b"}],"ex:owner":{"ex:name":"Alice"}}';
+    const second =
+      '{"@context":{"ex":"http://example.org/"},"ex:owner":{"ex:name":"Alice"},"ex:knows":[{"@id":"_:x"},{"@id":"_:y"}]}';
+    expect(await jsonldCanonicalRdf(first)).toBe(await jsonldCanonicalRdf(second));
+    expect(await jsonldEquivalent(first, second)).toBe(true);
+    expect(
+      await jsonldEquivalent(
+        simple,
+        '{"@context":{"ex":"http://example.org/"},"@id":"http://example.org/a","ex:name":"Bob"}',
+      ),
+    ).toBe(false);
+  });
+
+  it("refuses remote contexts, malformed input and invalid JSON-LD", async () => {
+    await expect(
+      jsonldCanonicalRdf(
+        '{"@context":"https://example.org/ctx.jsonld","@id":"http://example.org/a","name":"Alice"}',
+      ),
+    ).rejects.toThrow(/remote context refused/);
+    await expect(jsonldCanonicalRdf("{not json")).rejects.toBeInstanceOf(CanonError);
+    await expect(jsonldCanonicalDigest("{not json")).rejects.toBeInstanceOf(CanonError);
+    await expect(jsonldCanonicalRdf('{"a": 1, "a": 2}')).rejects.toThrow(/duplicate key "a"/);
+    await expect(
+      jsonldCanonicalRdf(
+        '{"@context":{"ex":"http://example.org/"},"ex:bad":{"@value":"x","@id":"http://example.org/i"}}',
+      ),
+    ).rejects.toThrow(/JSON-LD error: invalid value object/);
+    await expect(jsonldEquivalent("{not json", "{}")).rejects.toBeInstanceOf(CanonError);
   });
 });
 

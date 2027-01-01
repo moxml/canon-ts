@@ -182,6 +182,13 @@ try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonEr
 - `canonicalBytes(format, content)` — `Uint8Array`.
 - `canonicalDigest(format, content)` — lowercase SHA-256 hex of the canonical
   form.
+- `xmlExclusiveC14n(xml, { withComments, inclusiveNsPrefixes, xpath })` — W3C
+  Exclusive XML Canonicalization (REC xml-exc-c14n), whole document or an
+  XPath-selected subset. `inclusiveNsPrefixes` is the InclusiveNamespaces
+  PrefixList (`#default` or bare prefixes); `xpath` is the C14N selection
+  expression (omit for the whole document).
+- `xmlC14nSubset(xml, xpath, { withComments })` — W3C Canonical XML 1.1
+  node-set (subset) canonicalization selected by an XPath expression.
 - `createDigestStream(format)` — `DigestStream`: feed the document in
   `Uint8Array` chunks with `update(chunk)` and call `finish()` for the
   lowercase SHA-256 hex digest of the canonical form —
@@ -257,11 +264,19 @@ try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonEr
 - `mergeGenerate(format, from, to)` — the RFC 7396 merge patch taking
   `from` to `to`, as compact JSON text; a target carrying a null member
   is unrepresentable and refuses with `CanonError`.
-- `merge(format, base, ours, theirs)` — structural three-way merge
-  returning `MergeResult`: `merged` (merged document in canonical form,
-  `ours` wins on a conflict), `clean`, and `conflicts` (`MergeConflict`:
-  `path`, `reason` — `"value"`, `"add_add"`, `"modify_delete"` or
-  `"sequence_overlap"` — `base`, `ours`, `theirs`, `null` when absent).
+- `merge(format, base, ours, theirs, { identityAttribute })` — structural
+  three-way merge for JSON and XML/HTML (`xml`, `html`, `html4`, `html5`;
+  YAML is refused in the wasm bundle) returning `MergeResult`: `merged`
+  (merged document in canonical form, `ours` wins on a conflict), `clean`,
+  and `conflicts` (`MergeConflict`: `path`, `reason` — `"value"`,
+  `"add_add"`, `"modify_delete"` or `"sequence_overlap"` — `base`, `ours`,
+  `theirs`, `null` when absent). XML/HTML align elements by their default
+  identity attribute (`xml:id` for XML, `id` for HTML); `identityAttribute`
+  selects another attribute, `null` the default and `""` disables identity
+  alignment.
+- `mergeOptions(format, base, ours, theirs, { identityAttribute })` — as
+  `merge` with an explicit options object (the bundle's `merge_options`
+  face).
 - `cborCanonicalForm(input)` — RFC 8949 Section 4.2.1 deterministic
   encoding of any well-formed CBOR input (`Uint8Array | number[]`) as
   a `Uint8Array`: preferred (shortest) argument forms for integers,
@@ -300,6 +315,26 @@ try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonEr
   `"extra_quad"`; `message`; `statement`, the canonical N-Quads
   statement without the trailing newline), grouped by graph and sorted
   by statement.
+- `jsonlCanonicalForm(input, { sorted })` / `jsonlCanonicalDigest(input, { sorted })`
+  — canonical JSON Lines stream: one RFC 8785 JCS canonical JSON record per
+  line, each terminated with `\n`. `sorted` selects the bytewise-sorted
+  multiset dataset mode (order-sensitive by default). Malformed lines,
+  blank lines and duplicate keys refuse with `CanonError` naming the line.
+- `jsonlDigests(input)` — per-record SHA-256 hex digests in input order.
+- `jsonlEquivalent(first, second, { sorted })` — JSON Lines equivalence
+  (order-sensitive by default, sorted multiset when `sorted` is true).
+- `yamlMultidocCanonicalForm(input)` / `yamlMultidocCanonicalDigest(input)` /
+  `yamlMultidocDigests(input)` / `yamlMultidocEquivalent(first, second)` —
+  YAML multi-document stream canonical form, digest, per-document digests
+  and document-count-aware equivalence. Refused in the wasm bundle (no
+  YAML engine), like every YAML surface.
+- `jsonldCanonicalRdf(input)` — W3C JSON-LD 1.1 expansion to an RDF dataset
+  in RDFC-1.0 canonical N-Quads form (default options: remote contexts are
+  refused; no network access).
+- `jsonldCanonicalDigest(input)` — lowercase SHA-256 hex digest of the
+  canonical N-Quads form of a JSON-LD document's RDF dataset.
+- `jsonldEquivalent(first, second)` — true when two JSON-LD documents
+  describe equivalent RDF datasets (identical RDFC-1.0 canonical N-Quads).
 - `Difference` — `path`, `dimension`, `code` (Ruby Canon's snake_case diff
   codes), `reason`, `valueA`, `valueB`, `normative`.
 - `CanonError` — every refusal (malformed input, unsupported format,

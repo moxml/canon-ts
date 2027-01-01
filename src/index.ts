@@ -21,8 +21,16 @@ import {
   equivalent_options as wasmEquivalentOptions,
   initSync,
   jcs_canonicalize as wasmJcsCanonicalize,
+  jsonl_canonical_digest as wasmJsonlCanonicalDigest,
+  jsonl_canonical_form as wasmJsonlCanonicalForm,
+  jsonl_digests as wasmJsonlDigests,
+  jsonl_equivalent as wasmJsonlEquivalent,
+  jsonld_canonical_digest as wasmJsonldCanonicalDigest,
+  jsonld_canonical_rdf as wasmJsonldCanonicalRdf,
+  jsonld_equivalent as wasmJsonldEquivalent,
   merge as wasmMerge,
   merge_generate as wasmMergeGenerate,
+  merge_options as wasmMergeOptions,
   merge_patch as wasmMergePatch,
   patch_apply as wasmPatchApply,
   patch_generate as wasmPatchGenerate,
@@ -36,6 +44,12 @@ import {
   semantic_diff_options as wasmSemanticDiffOptions,
   semantic_equivalent as wasmSemanticEquivalent,
   version as wasmVersion,
+  xml_c14n_subset as wasmXmlC14nSubset,
+  xml_excl_c14n as wasmXmlExclC14n,
+  yaml_multidoc_canonical_digest as wasmYamlMultidocCanonicalDigest,
+  yaml_multidoc_canonical_form as wasmYamlMultidocCanonicalForm,
+  yaml_multidoc_digests as wasmYamlMultidocDigests,
+  yaml_multidoc_equivalent as wasmYamlMultidocEquivalent,
   type InitInput,
   type InitOutput,
 } from "../vendor/canon-wasm/canon_rs.js";
@@ -53,6 +67,24 @@ export interface CanonicalizeOptions {
   /** XML only: keep comment nodes in the canonical form (the canonical
    * digest shape drops them). */
   withComments?: boolean;
+}
+
+/** Options for W3C Exclusive XML Canonicalization (`xmlExclusiveC14n`):
+ * `inclusiveNsPrefixes` is the InclusiveNamespaces PrefixList
+ * (`#default` or bare prefixes; a trailing `:` is accepted spelling)
+ * and `xpath` is the C14N selection expression (omit or pass `null` for
+ * the whole document). */
+export interface ExclusiveC14nOptions extends CanonicalizeOptions {
+  inclusiveNsPrefixes?: string[];
+  xpath?: string | null;
+}
+
+/** Options for JSON Lines streams (`jsonlCanonicalForm`,
+ * `jsonlCanonicalDigest`, `jsonlEquivalent`). */
+export interface JsonlOptions {
+  /** Sorted-set dataset mode: records compare as a bytewise-sorted
+   * multiset. `false` (the default) is order-sensitive. */
+  sorted?: boolean;
 }
 
 /** Per-dimension match option overrides applied over the profile's
@@ -145,6 +177,14 @@ export interface MergeResult {
   /** True when no conflict was reported. */
   clean: boolean;
   conflicts: MergeConflict[];
+}
+
+/** Options for the structural three-way merge (`merge`, `mergeOptions`). */
+export interface MergeOptions {
+  /** XML/HTML only: the identity attribute aligning keyed elements
+   * (`xml:id` for XML and `id` for HTML by default). `null` selects the
+   * format default; `""` disables identity alignment. */
+  identityAttribute?: string | null;
 }
 
 /** One node summarized in a semantic operation (`TreeNode` projection:
@@ -837,6 +877,41 @@ export async function canonicalDigest(format: Format, content: string): Promise<
   return wrap(() => wasmCanonicalDigest(format, content));
 }
 
+/** W3C Exclusive XML Canonicalization (REC xml-exc-c14n), whole
+ * document or an XPath-selected subset. `inclusiveNsPrefixes` is the
+ * InclusiveNamespaces PrefixList (`#default` or bare prefixes) and
+ * `xpath` the C14N selection expression (omit or pass `null` for the
+ * whole document). Comments are dropped unless `withComments`. Refuses
+ * relative namespace URIs, malformed XML and invalid XPath predicate
+ * expressions with a CanonError. */
+export async function xmlExclusiveC14n(
+  xml: string,
+  options: ExclusiveC14nOptions = {},
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmXmlExclC14n(
+      xml,
+      options.withComments ?? false,
+      options.inclusiveNsPrefixes ?? [],
+      options.xpath ?? null,
+    ),
+  );
+}
+
+/** W3C Canonical XML 1.1 node-set (subset) canonicalization selected
+ * by an XPath expression; comments are dropped unless `withComments`.
+ * Refuses relative namespace URIs, malformed XML and invalid XPath
+ * selections with a CanonError. */
+export async function xmlC14nSubset(
+  xml: string,
+  xpath: string,
+  options: CanonicalizeOptions = {},
+): Promise<string> {
+  await init();
+  return wrap(() => wasmXmlC14nSubset(xml, xpath, options.withComments ?? false));
+}
+
 /** Ruby `Canon.format` parity (JSON: Ruby's sorted pretty formatter,
  * distinct from JCS). */
 export async function rubyCanonicalForm(format: Format, content: string): Promise<string> {
@@ -933,15 +1008,44 @@ export async function mergeGenerate(format: Format, from: string, to: string): P
  * merged document in the format's canonical form (`ours` wins on a
  * conflict), `clean` says whether any conflict was reported, and
  * `conflicts` names each conflicting pointer with its `reason` and the
- * three sides' values. */
+ * three sides' values. `format` supports `json` and `xml`/`html`/
+ * `html4`/`html5`; YAML is refused in the wasm bundle. XML and HTML
+ * align elements by their default identity attribute (`xml:id` for XML,
+ * `id` for HTML); pass `options.identityAttribute` to select another
+ * attribute, `""` to disable identity alignment. */
 export async function merge(
   format: Format,
   base: string,
   ours: string,
   theirs: string,
+  options: MergeOptions = {},
 ): Promise<MergeResult> {
   await init();
+  if (Object.keys(options).length > 0) {
+    return mergeOptions(format, base, ours, theirs, options);
+  }
   return wrap(() => JSON.parse(wasmMerge(format, base, ours, theirs)) as MergeResult);
+}
+
+/** As `merge` with an explicit options object, routed to the bundle's
+ * `merge_options` face: `identityAttribute` selects the XML/HTML
+ * identity attribute (`xml:id`/`id` by default, `null` for the format
+ * default, `""` disables identity alignment). */
+export async function mergeOptions(
+  format: Format,
+  base: string,
+  ours: string,
+  theirs: string,
+  options: MergeOptions = {},
+): Promise<MergeResult> {
+  await init();
+  const payload: { identity_attribute?: string | null } = {};
+  if (options.identityAttribute !== undefined) {
+    payload.identity_attribute = options.identityAttribute;
+  }
+  return wrap(() =>
+    JSON.parse(wasmMergeOptions(format, base, ours, theirs, JSON.stringify(payload))) as MergeResult,
+  );
 }
 
 /** True when `first` and `second` are semantically equivalent under
@@ -1077,6 +1181,102 @@ export async function rdfcEquivalent(first: string, second: string): Promise<boo
 export async function rdfcDiff(first: string, second: string): Promise<RdfcDiffResult> {
   await init();
   return wrap(() => toRdfcDiffResult(JSON.parse(wasmRdfcDiff(first, second)) as RawRdfcDiffResult));
+}
+
+/** Canonical JSON Lines form: one RFC 8785 JCS canonical JSON record
+ * per line, each terminated with `\n`. `sorted` selects the sorted-set
+ * dataset mode (records sorted bytewise); `false` (the default) is
+ * order-sensitive. Malformed lines, blank lines and duplicate keys
+ * refuse with a CanonError naming the line. */
+export async function jsonlCanonicalForm(
+  input: string,
+  options: JsonlOptions = {},
+): Promise<string> {
+  await init();
+  return wrap(() => wasmJsonlCanonicalForm(input, options.sorted ?? false));
+}
+
+/** Lowercase SHA-256 hex digest of the canonical JSON Lines stream
+ * (canonical records joined by `\n` without the final terminator, so a
+ * one-record stream matches `canonicalDigest("json", record)`). */
+export async function jsonlCanonicalDigest(
+  input: string,
+  options: JsonlOptions = {},
+): Promise<string> {
+  await init();
+  return wrap(() => wasmJsonlCanonicalDigest(input, options.sorted ?? false));
+}
+
+/** Per-record SHA-256 hex digests of the canonical JSON Lines records
+ * (input order). */
+export async function jsonlDigests(input: string): Promise<string[]> {
+  await init();
+  return wrap(() => wasmJsonlDigests(input));
+}
+
+/** JSON Lines equivalence: order-sensitive by default, sorted multiset
+ * when `sorted` is true. Malformed input refuses with a CanonError
+ * rather than reporting false. */
+export async function jsonlEquivalent(
+  first: string,
+  second: string,
+  options: JsonlOptions = {},
+): Promise<boolean> {
+  await init();
+  return wrap(() => wasmJsonlEquivalent(first, second, options.sorted ?? false));
+}
+
+/** Canonical YAML multi-document stream (every `---`-separated
+ * document canonicalized and concatenated). Refused in the wasm bundle
+ * (no YAML engine), like every YAML surface: throws a CanonError. */
+export async function yamlMultidocCanonicalForm(input: string): Promise<string> {
+  await init();
+  return wrap(() => wasmYamlMultidocCanonicalForm(input));
+}
+
+/** Lowercase SHA-256 hex digest of the canonical YAML multi-document
+ * stream. Refused in the wasm bundle (no YAML engine). */
+export async function yamlMultidocCanonicalDigest(input: string): Promise<string> {
+  await init();
+  return wrap(() => wasmYamlMultidocCanonicalDigest(input));
+}
+
+/** Per-document SHA-256 hex digests of a YAML multi-document stream.
+ * Refused in the wasm bundle (no YAML engine). */
+export async function yamlMultidocDigests(input: string): Promise<string[]> {
+  await init();
+  return wrap(() => wasmYamlMultidocDigests(input));
+}
+
+/** Document-count-aware YAML multi-document stream equivalence.
+ * Refused in the wasm bundle (no YAML engine). */
+export async function yamlMultidocEquivalent(first: string, second: string): Promise<boolean> {
+  await init();
+  return wrap(() => wasmYamlMultidocEquivalent(first, second));
+}
+
+/** W3C JSON-LD 1.1 expansion to an RDF dataset, in RDFC-1.0 canonical
+ * N-Quads form. Default options: remote contexts are refused (canon
+ * performs no network access); malformed JSON, duplicate keys, invalid
+ * value objects and the JSON-LD hazard limits refuse with a
+ * CanonError. */
+export async function jsonldCanonicalRdf(input: string): Promise<string> {
+  await init();
+  return wrap(() => wasmJsonldCanonicalRdf(input));
+}
+
+/** Lowercase SHA-256 hex digest of the canonical N-Quads form of a
+ * JSON-LD document's RDF dataset. */
+export async function jsonldCanonicalDigest(input: string): Promise<string> {
+  await init();
+  return wrap(() => wasmJsonldCanonicalDigest(input));
+}
+
+/** True when two JSON-LD documents describe equivalent RDF datasets
+ * (identical RDFC-1.0 canonical N-Quads forms). */
+export async function jsonldEquivalent(first: string, second: string): Promise<boolean> {
+  await init();
+  return wrap(() => wasmJsonldEquivalent(first, second));
 }
 
 /** Start a streaming SHA-256 digest for `format` (`xml`, `json`, `html`,
