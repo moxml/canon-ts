@@ -355,6 +355,108 @@ try { await jcsCanonicalize('{"a":1,"a":2}'); } catch (e) { e instanceof CanonEr
   (RSA/EC/OKP/oct).
 - `agentPayloadBase64url(bytes)` — RFC 7515 Section 2 unpadded base64url
   (synchronous pure helper).
+- `cborldEncode(document, optionsJson?)` / `cborldDecode(payload, optionsJson?)`
+  — CBOR-LD 1.0 encode/decode over JSON-LD. `optionsJson` is the options
+  object (`registry_entry`, `registry_entry_id`, `registry`, `contexts`,
+  `type_tables`) or empty/omitted for the defaults (published registry
+  entry 1, no remote contexts). Encoding returns the tagged payload
+  `Uint8Array`; decoding returns compact JSON-LD text. Remote contexts
+  are never fetched (supply them in `contexts`); malformed options,
+  unregistered contexts and hazard-limit overflows throw `CanonError`.
+- `coseProtectedHeaderEncode(headerCbor)` — deterministic CBOR serialization
+  of a COSE protected-header map (`Uint8Array`; empty bytes mean an empty
+  map).
+- `coseSigStructure(payload, protectedHeaderBytes, externalAad)` — RFC 9052
+  Section 4.4 `Sig_structure` bytes (deterministic CBOR).
+- `coseSign1Create(payload, protectedHeaderCbor, privateKey, unprotectedHeaderCbor, externalAad, detached, tagged, backend?)`
+  — builds and signs a COSE_Sign1 message; `detached` omits the payload and
+  `tagged` emits the tag-18 wrapper. Returns the message `Uint8Array`.
+- `coseSign1Verify(message, publicKey, externalAad, backend?)` /
+  `coseSign1VerifyDetached(message, publicKey, payload, externalAad, backend?)`
+  — verify a COSE_Sign1 message and return JSON text `{valid, reason}`; an
+  empty `publicKey` makes the message carry no key (`missing_key`).
+- `c2paClaimCbor(claimCbor)` / `c2paClaimDigest(claimCbor)` — deterministic
+  CBOR and lowercase SHA-256 hex of a C2PA claim map.
+- `c2paSigStructure(claimCbor, protectedHeaderCbor)` — the C2PA
+  `Sig_structure` preimage bytes.
+- `c2paSignClaim(claimCbor, protectedHeaderCbor, privateKey, unprotectedHeaderCbor, backend?)`
+  / `c2paVerifyClaim(claimCbor, signature, publicKey, backend?)` — sign a
+  claim as a detached COSE_Sign1_Tagged (`Uint8Array`) and verify it
+  (JSON text `{valid, reason}`).
+- `scittInclusionProofContent(treeSize, leafIndex, inclusionPathHex)` /
+  `scittConsistencyProofContent(treeSize1, treeSize2, consistencyPathHex)`
+  — RFC 9162 inclusion and consistency proof content CBOR; path entries
+  are lowercase hex hashes.
+- `scittSignedStatementSigStructure(payload, issuer, subject, protectedHeaderCbor, cwtClaimsCbor, externalAad)`
+  / `scittSignedStatement(payload, issuer, subject, protectedHeaderCbor, privateKey, cwtClaimsCbor, detached, externalAad, backend?)`
+  / `scittVerifySignedStatement(message, publicKey, externalAad, backend?)`
+  / `scittVerifySignedStatementDetached(message, publicKey, payload, externalAad, backend?)`
+  — SCITT (RFC 9942/9943) Signed Statement `Sig_structure`, creation and
+  verification.
+- `scittInclusionReceiptSigStructure(root, issuer, subject, protectedHeaderCbor, treeSize, leafIndex, inclusionPathHex, cwtClaimsCbor, externalAad)`
+  / `scittConsistencyReceiptSigStructure(newerRoot, issuer, subject, protectedHeaderCbor, treeSize1, treeSize2, consistencyPathHex, cwtClaimsCbor, externalAad)`
+  / `scittInclusionReceipt(root, issuer, subject, protectedHeaderCbor, privateKey, treeSize, leafIndex, inclusionPathHex, cwtClaimsCbor, detached, externalAad, backend?)`
+  / `scittConsistencyReceipt(newerRoot, issuer, subject, protectedHeaderCbor, privateKey, treeSize1, treeSize2, consistencyPathHex, cwtClaimsCbor, detached, externalAad, backend?)`
+  / `scittVerifyReceipt(receipt, publicKey, externalAad, backend?)` /
+  `scittVerifyReceiptDetached(receipt, publicKey, root, externalAad, backend?)`
+  — RFC 9162 inclusion and consistency receipts: `Sig_structure`, creation
+  and verification (JSON text `{valid, reason}`).
+- `dataIntegrityProofConfiguration(document, proofOptions, cryptosuite, contextsJson?)`
+  / `dataIntegrityTransformedDocument(document, cryptosuite, contextsJson?)`
+  — W3C Data Integrity 1.1 canonical proof configuration and transformed
+  unsecured document (JCS text or canonical N-Quads).
+- `dataIntegrityHashData(document, proofOptions, cryptosuite, contextsJson?)`
+  / `dataIntegrityHashDataHex(...)` — the Data Integrity signing preimage
+  bytes (`proofConfigHash || transformedDocumentHash`) and its lowercase
+  hex form.
+- `dataIntegrityCreateProof(document, proofOptions, privateKey, cryptosuite, contextsJson?, backend?)`
+  / `dataIntegrityVerifyProof(document, publicKey, contextsJson?, backend?)`
+  — create a proof (JCS proof JSON text) and verify a secured document
+  (JSON text with `verified`, `cryptosuite`, `reason`, preimage hex values
+  and the canonical artifacts; an empty `publicKey` resolves the `did:key`
+  Multikey verificationMethod). `contextsJson` maps context URLs to
+  offline context documents.
+- `jwsEncodeProtectedHeader(headerJson)` / `jwsDecodeProtectedHeader(encoded)`
+  — `base64url(JCS(header))` and back to canonical JSON text.
+- `jwsSigningInput(headerJson, payloadJson)` /
+  `jwsSigningInputBytes(headerJson, payloadBytes)` — RFC 7515 Section 5.1
+  signing input over a JCS header and a JSON or raw-octet payload (the
+  direct wasm face; same values as `agentPayloadJwsSigningInput*`).
+- `jwsSign(headerJson, payloadJson, privateKey, backend?, alg?)` /
+  `jwsSignBytes(headerJson, payload, privateKey, backend?, alg?)` /
+  `jwsVerify(protectedHeader, payloadJson, signature, publicKey, backend?)` /
+  `jwsVerifyBytes(protectedHeader, payload, signature, publicKey, backend?)`
+  — compact JWS signing (JSON text `{protected, signature}`) and
+  verification (`boolean`); a non-empty `alg` pins the expected algorithm.
+- `agentCardCanonicalPayload(cardJson)` — the canonical A2A Agent Card
+  payload (JCS of the card without `signatures`).
+- `agentCardSign(cardJson, protectedHeaderJson, privateKey, unprotectedHeaderJson?, backend?, alg?)`
+  / `agentCardVerify(cardJson, signatureJson, publicKey, backend?)` —
+  A2A `AgentCardSignature` creation (JSON text) and verification.
+- `signedReceiptContentId(receiptJson)` / `signedReceiptSignaturePreimage(receiptJson)`
+  — lowercase hex SHA-256 content id and JCS signature preimage of an A2A
+  signed receipt.
+- `signedReceiptSign(receiptJson, privateKey, kid, signerPublicKey, alg, backend?)`
+  / `signedReceiptVerify(receiptJson, didDocumentsJson?, trustedPublicKeysJson?, backend?)`
+  — seal a receipt (JSON text) and verify it (JSON text
+  `{code, result, reason}`); `alg` is `"Ed25519"` or `"ML-DSA-65"`, and an
+  empty `signerPublicKey` derives the key through the backend.
+- `pqDelegationCanonicalBytes(envelopeJson)` / `pqDelegationPreimage(envelopeJson)`
+  / `pqDelegationPreimageHex(envelopeJson)` — JCS bytes of a PQ hybrid
+  delegation envelope without `signatures`, and the binary/hex signing
+  preimage.
+- `pqDelegationCompositeKid(ed25519PublicKeyHex, mlDsa65PublicKeyHex)` — the
+  composite `shake256:` key identifier.
+- `pqDelegationSign(envelopeJson, ed25519PrivateKey, mlDsa65PrivateKey, backend?)`
+  / `pqDelegationVerify(envelopeJson, ed25519PublicKeyHex, mlDsa65PublicKeyHex, verificationTime, backend?)`
+  — sign an envelope (JSON text) and verify it (`VALID`, `MALFORMED`,
+  `KID_MISMATCH`, `SIGNATURE_INVALID` or `EXPIRED`; `verificationTime` is
+  an integer Unix timestamp checked against `[iat - 60, exp + 60]`).
+- **Signing backends**: every signing/verification wrapper takes a
+  `backend` argument; the wasm bundle ships only the non-cryptographic
+  `"test"` backend (deterministic keyed SHA-512 signatures for structural
+  and tamper tests — not a cryptographic signature scheme). Pass key
+  material as `Uint8Array` (or `number[]`).
 - `Difference` — `path`, `dimension`, `code` (Ruby Canon's snake_case diff
   codes), `reason`, `valueA`, `valueB`, `normative`.
 - `CanonError` — every refusal (malformed input, unsupported format,
@@ -379,12 +481,26 @@ format: toml is not available in the wasm bundle …`; TOML wrappers need a
 teptris wasm build and canon-rs wasm exports (canon-ts#18).
 
 **Agent-payload helpers compose the wasm primitives**: canon-rs v0.1.13
-has no wasm exports for `agent_payload`, so the `agentPayload*` wrappers
+had no wasm exports for `agent_payload`, so the `agentPayload*` wrappers
 compose the bundle's `jcs_canonicalize`, JSON `canonical_digest` and CBOR
 primitives with base64url and JWK member selection in TypeScript. They are
 pinned byte-for-byte against the shared `canon-agent-payload-vectors/1`
-fixture (the same vectors canon-rs and Ruby canon assert) and can switch to
-direct wasm exports if canon-rs adds them.
+fixture (the same vectors canon-rs and Ruby canon assert). canon-rs v0.1.15
+exports the underlying operations directly — the wave-2 signing wrappers
+above (`jwsSigningInput`, COSE/C2PA/SCITT, Data Integrity, signed
+receipts and PQ delegation) call the Rust core — while the composed
+helpers stay for compatibility and keep their exact outputs.
+
+**Wave-2 signing conformance**: `test/wave2-signing.test.ts` drives the
+vendored canon-rs fixtures — the COSE WG EdDSA and ECDSA and RFC 8152
+`Sig_structure` vectors, the independent SCITT/C2PA vectors, the published
+Data Integrity `eddsa-jcs-2022` and `eddsa-rdfc-2022` proof vectors, the
+shared JWS signing-input and Agent Card vectors, the A2A signed-receipt
+content id/preimage and test-backend round-trips, and every
+draft-durga-pquip PQ delegation vector's JCS bytes, preimage and composite
+kid. `test/cborld.test.ts` drives all eight W3C CBOR-LD 1.0 encoded
+examples byte-for-byte with their offline ticket context and round-trips
+decode/re-encode.
 
 **Deterministic CBOR and RDFC-1.0 refusals**: malformed CBOR, duplicate
 map keys (including NaN keys), reserved simple values 24..=31, invalid

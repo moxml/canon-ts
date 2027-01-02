@@ -16,13 +16,13 @@
 # canonical pins are listed in moxml/conformance dist/pins.json.
 set -euo pipefail
 
-CANON_RS_RELEASE="${CANON_RS_RELEASE:-v0.1.13}"
+CANON_RS_RELEASE="${CANON_RS_RELEASE:-v0.1.15}"
 # sha256 of each pinned download. A release bump changes these too; an
 # override of a *_RELEASE variable needs the matching *_SHA256 override.
 # CANON_WASM_URL points at a locally built bundle (wasm-pack in canon-rs)
 # before the release asset exists.
 CANON_WASM_URL="${CANON_WASM_URL:-https://github.com/moxml/canon-rs/releases/download/${CANON_RS_RELEASE}/canon-wasm-${CANON_RS_RELEASE#v}.tgz}"
-CANON_WASM_SHA256="${CANON_WASM_SHA256:-9d4fb7486d800101ba5203894a2b2ae4838a3d5478eadfeef3e804700c3da52e}"
+CANON_WASM_SHA256="${CANON_WASM_SHA256:-6610cae314e48ae4a9e222ef869647492764520ffb5c9adf19c9057a812204b8}"
 LEGACY_CONFORMANCE_SHA256="${LEGACY_CONFORMANCE_SHA256:-c896ebe436c8cc17cd4247679e685764b36c4883cf3308347359cb777d47a0ca}"
 LEGACY_HTML_SHA256="${LEGACY_HTML_SHA256:-c5c9e4dd6f50a02f7367e02e168cfa5e3bdc7ccc82bc26db821e0e761c1f63bf}"
 # moxml/conformance ref: the legacy corpus views (derived with
