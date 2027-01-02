@@ -120,3 +120,86 @@ describe("cross-runtime API parity (TypeScript surface)", () => {
     }
   });
 });
+
+// Wave-2 wrapper surface (moxml/canon-ts#21). The shared parity
+// manifest is generated in moxml/conformance; these assertions pin the
+// canon-ts side of the rows independently of the manifest's status flip.
+const WAVE2_SURFACE = {
+  cborld: ["cborldEncode", "cborldDecode"],
+  cose: [
+    "coseSigStructure",
+    "coseProtectedHeaderEncode",
+    "coseSign1Create",
+    "coseSign1Verify",
+    "coseSign1VerifyDetached",
+    "c2paClaimCbor",
+    "c2paClaimDigest",
+    "c2paSigStructure",
+    "c2paSignClaim",
+    "c2paVerifyClaim",
+    "scittInclusionProofContent",
+    "scittConsistencyProofContent",
+    "scittSignedStatementSigStructure",
+    "scittSignedStatement",
+    "scittVerifySignedStatement",
+    "scittVerifySignedStatementDetached",
+    "scittInclusionReceiptSigStructure",
+    "scittConsistencyReceiptSigStructure",
+    "scittInclusionReceipt",
+    "scittConsistencyReceipt",
+    "scittVerifyReceipt",
+    "scittVerifyReceiptDetached",
+  ],
+  data_integrity: [
+    "dataIntegrityProofConfiguration",
+    "dataIntegrityTransformedDocument",
+    "dataIntegrityHashData",
+    "dataIntegrityHashDataHex",
+    "dataIntegrityCreateProof",
+    "dataIntegrityVerifyProof",
+  ],
+  agent_payload_signing: [
+    "jwsEncodeProtectedHeader",
+    "jwsDecodeProtectedHeader",
+    "jwsSigningInput",
+    "jwsSigningInputBytes",
+    "jwsSign",
+    "jwsSignBytes",
+    "jwsVerify",
+    "jwsVerifyBytes",
+    "agentCardCanonicalPayload",
+    "agentCardSign",
+    "agentCardVerify",
+    "signedReceiptContentId",
+    "signedReceiptSignaturePreimage",
+    "signedReceiptSign",
+    "signedReceiptVerify",
+    "pqDelegationCanonicalBytes",
+    "pqDelegationPreimage",
+    "pqDelegationPreimageHex",
+    "pqDelegationCompositeKid",
+    "pqDelegationSign",
+    "pqDelegationVerify",
+  ],
+};
+
+describe("wave-2 wrapper surface (TypeScript)", () => {
+  it("exports every wave-2 wrapper as a function", () => {
+    for (const [operation, symbols] of Object.entries(WAVE2_SURFACE)) {
+      for (const symbol of symbols) {
+        expect(typeof canon[symbol], `${operation}: ${symbol}`).toBe("function");
+      }
+    }
+  });
+
+  it("declares every wave-2 wrapper as an exported function in src/index.ts", () => {
+    const exported = new Set(
+      [...source.matchAll(/^export (?:async )?function (\w+)/gm)].map((match) => match[1]),
+    );
+    for (const [operation, symbols] of Object.entries(WAVE2_SURFACE)) {
+      for (const symbol of symbols) {
+        expect(exported.has(symbol), `${operation}: ${symbol}`).toBe(true);
+      }
+    }
+  });
+});

@@ -5,6 +5,14 @@
 // in Rust, the same canonical bytes and the same answers as the Ruby
 // gem, the Rust crate and the Python runtime.
 import {
+  agent_card_canonical_payload as wasmAgentCardCanonicalPayload,
+  agent_card_sign as wasmAgentCardSign,
+  agent_card_verify as wasmAgentCardVerify,
+  c2pa_claim_cbor as wasmC2paClaimCbor,
+  c2pa_claim_digest as wasmC2paClaimDigest,
+  c2pa_sig_structure as wasmC2paSigStructure,
+  c2pa_sign_claim as wasmC2paSignClaim,
+  c2pa_verify_claim as wasmC2paVerifyClaim,
   canonical_bytes as wasmCanonicalBytes,
   canonical_digest as wasmCanonicalDigest,
   canonical_form as wasmCanonicalForm,
@@ -13,6 +21,19 @@ import {
   cbor_canonical_form as wasmCborCanonicalForm,
   cbor_diff as wasmCborDiff,
   cbor_equivalent as wasmCborEquivalent,
+  cborld_decode as wasmCborldDecode,
+  cborld_encode as wasmCborldEncode,
+  cose_protected_header_encode as wasmCoseProtectedHeaderEncode,
+  cose_sig_structure as wasmCoseSigStructure,
+  cose_sign1_create as wasmCoseSign1Create,
+  cose_sign1_verify as wasmCoseSign1Verify,
+  cose_sign1_verify_detached as wasmCoseSign1VerifyDetached,
+  data_integrity_create_proof as wasmDataIntegrityCreateProof,
+  data_integrity_hash_data as wasmDataIntegrityHashData,
+  data_integrity_hash_data_hex as wasmDataIntegrityHashDataHex,
+  data_integrity_proof_configuration as wasmDataIntegrityProofConfiguration,
+  data_integrity_transformed_document as wasmDataIntegrityTransformedDocument,
+  data_integrity_verify_proof as wasmDataIntegrityVerifyProof,
   default as wasmInit,
   diff as wasmDiff,
   diff_options as wasmDiffOptions,
@@ -28,21 +49,51 @@ import {
   jsonld_canonical_digest as wasmJsonldCanonicalDigest,
   jsonld_canonical_rdf as wasmJsonldCanonicalRdf,
   jsonld_equivalent as wasmJsonldEquivalent,
+  jws_decode_protected_header as wasmJwsDecodeProtectedHeader,
+  jws_encode_protected_header as wasmJwsEncodeProtectedHeader,
+  jws_sign as wasmJwsSign,
+  jws_sign_bytes as wasmJwsSignBytes,
+  jws_signing_input as wasmJwsSigningInput,
+  jws_signing_input_bytes as wasmJwsSigningInputBytes,
+  jws_verify as wasmJwsVerify,
+  jws_verify_bytes as wasmJwsVerifyBytes,
   merge as wasmMerge,
   merge_generate as wasmMergeGenerate,
   merge_options as wasmMergeOptions,
   merge_patch as wasmMergePatch,
   patch_apply as wasmPatchApply,
   patch_generate as wasmPatchGenerate,
+  pq_delegation_canonical_bytes as wasmPqDelegationCanonicalBytes,
+  pq_delegation_composite_kid as wasmPqDelegationCompositeKid,
+  pq_delegation_preimage as wasmPqDelegationPreimage,
+  pq_delegation_preimage_hex as wasmPqDelegationPreimageHex,
+  pq_delegation_sign as wasmPqDelegationSign,
+  pq_delegation_verify as wasmPqDelegationVerify,
   rdfc_canonical_digest as wasmRdfcCanonicalDigest,
   rdfc_canonicalize as wasmRdfcCanonicalize,
   rdfc_diff as wasmRdfcDiff,
   rdfc_equivalent as wasmRdfcEquivalent,
   ruby_canonical_digest as wasmRubyCanonicalDigest,
   ruby_canonical_form as wasmRubyCanonicalForm,
+  scitt_consistency_proof_content as wasmScittConsistencyProofContent,
+  scitt_consistency_receipt as wasmScittConsistencyReceipt,
+  scitt_consistency_receipt_sig_structure as wasmScittConsistencyReceiptSigStructure,
+  scitt_inclusion_proof_content as wasmScittInclusionProofContent,
+  scitt_inclusion_receipt as wasmScittInclusionReceipt,
+  scitt_inclusion_receipt_sig_structure as wasmScittInclusionReceiptSigStructure,
+  scitt_signed_statement as wasmScittSignedStatement,
+  scitt_signed_statement_sig_structure as wasmScittSignedStatementSigStructure,
+  scitt_verify_receipt as wasmScittVerifyReceipt,
+  scitt_verify_receipt_detached as wasmScittVerifyReceiptDetached,
+  scitt_verify_signed_statement as wasmScittVerifySignedStatement,
+  scitt_verify_signed_statement_detached as wasmScittVerifySignedStatementDetached,
   semantic_diff as wasmSemanticDiff,
   semantic_diff_options as wasmSemanticDiffOptions,
   semantic_equivalent as wasmSemanticEquivalent,
+  signed_receipt_content_id as wasmSignedReceiptContentId,
+  signed_receipt_sign as wasmSignedReceiptSign,
+  signed_receipt_signature_preimage as wasmSignedReceiptSignaturePreimage,
+  signed_receipt_verify as wasmSignedReceiptVerify,
   version as wasmVersion,
   xml_c14n_subset as wasmXmlC14nSubset,
   xml_excl_c14n as wasmXmlExclC14n,
@@ -1321,7 +1372,7 @@ export async function createCanonicalStream(
 // -- agent-payload helpers (moxml/canon#480, canon-ts#20) -----------------
 //
 // canon-rs implements the agent-payload canonicalization helpers in
-// Rust (`canon_rs::agent_payload`), but the v0.1.13 wasm face does not
+// Rust (`canon_rs::agent_payload`), but the v0.1.13 wasm face did not
 // export them. These wrappers compose the same helpers over the bundle's
 // exported primitives — `jcs_canonicalize`, `canonical_digest` for JSON
 // (SHA-256 of the JCS form), `cbor_canonical_form` /
@@ -1329,8 +1380,10 @@ export async function createCanonicalStream(
 // and RFC 7638 JWK member selection in TypeScript. They produce
 // byte-identical results to `Canon::AgentPayload` /
 // `canon_rs::agent_payload` (pinned by the shared
-// canon-agent-payload-vectors/1 fixture) and can switch to direct wasm
-// exports if canon-rs later exposes them.
+// canon-agent-payload-vectors/1 fixture). canon-rs 0.1.15 exports the
+// underlying operations directly (the `jwsSigningInput` family and the
+// wave-2 signing wrappers below); these composed helpers stay for
+// compatibility and keep their exact outputs.
 
 const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const utf8Encoder = new TextEncoder();
@@ -1540,4 +1593,771 @@ export async function agentPayloadJwkThumbprint(jwkJson: string): Promise<string
  * helper). */
 export function agentPayloadBase64url(input: Uint8Array | number[]): string {
   return base64url(bytesOf(input));
+}
+
+// -- wave-2 signing preimages (moxml/canon-rs#64-#66, canon-ts#21) ---------
+//
+// COSE_Sign1 / C2PA / SCITT (RFC 9942/9943), W3C Data Integrity 1.1
+// proof preimages, the JWS / A2A Agent Card / signed-receipt / PQ
+// hybrid delegation helpers, and CBOR-LD 1.0 (canon-rs#67). The canon-rs
+// 0.1.15 wasm face exports every operation directly; the wrappers below
+// mirror those exports with camelCase names. Signing and verification
+// take `backend` — the bundle ships only the non-cryptographic `"test"`
+// backend (deterministic keyed SHA-512 signatures for structural and
+// tamper tests; it is NOT a cryptographic signature scheme). Verification
+// functions return JSON text (`{valid, reason}` for COSE/SCITT/C2PA,
+// `{verified, ...}` for Data Integrity, `{code, result, reason}` for
+// signed receipts) or the result string for PQ delegation.
+
+/** Encodes a JSON-LD document as a CBOR-LD 1.0 payload. `optionsJson`
+ * is the options object (`registry_entry`, `registry_entry_id`,
+ * `registry`, `contexts`, `type_tables`), or empty for the defaults
+ * (published registry entry 1, no remote contexts). Refuses malformed
+ * options, unknown contexts and hazard-limit overflows with a
+ * CanonError. */
+export async function cborldEncode(
+  document: string,
+  optionsJson = "",
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() => wasmCborldEncode(document, optionsJson));
+}
+
+/** Decodes a CBOR-LD 1.0 payload to its JSON-LD document as compact
+ * JSON text. `optionsJson` is the options object (same schema as
+ * `cborldEncode`), or empty for the defaults. */
+export async function cborldDecode(
+  payload: Uint8Array | number[],
+  optionsJson = "",
+): Promise<string> {
+  await init();
+  return wrap(() => wasmCborldDecode(payload, optionsJson));
+}
+
+/** RFC 9052 Section 4.4 `Sig_structure` bytes (deterministic CBOR) for
+ * a payload, exact protected-header bytes and external AAD. */
+export async function coseSigStructure(
+  payload: Uint8Array | number[],
+  protectedHeaderBytes: Uint8Array | number[],
+  externalAad: Uint8Array | number[],
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() => wasmCoseSigStructure(payload, protectedHeaderBytes, externalAad));
+}
+
+/** Serializes a CBOR header map deterministically for a COSE protected
+ * header (an empty map serializes to zero bytes). `headerCbor` is the
+ * deterministic CBOR map (empty bytes mean an empty map). */
+export async function coseProtectedHeaderEncode(
+  headerCbor: Uint8Array | number[],
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() => wasmCoseProtectedHeaderEncode(headerCbor));
+}
+
+/** Builds and signs a COSE_Sign1 message through the pluggable `test`
+ * backend (no cryptography; structure/tamper testing only).
+ * `protectedHeaderCbor` and `unprotectedHeaderCbor` are deterministic
+ * CBOR maps (empty bytes mean an empty map); `detached` omits the
+ * payload and `tagged` emits the tag-18 wrapper. */
+export async function coseSign1Create(
+  payload: Uint8Array | number[],
+  protectedHeaderCbor: Uint8Array | number[],
+  privateKey: Uint8Array | number[],
+  unprotectedHeaderCbor: Uint8Array | number[],
+  externalAad: Uint8Array | number[],
+  detached: boolean,
+  tagged: boolean,
+  backend = "test",
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() =>
+    wasmCoseSign1Create(
+      payload,
+      protectedHeaderCbor,
+      privateKey,
+      unprotectedHeaderCbor,
+      externalAad,
+      detached,
+      tagged,
+      backend,
+    ),
+  );
+}
+
+/** Verifies a COSE_Sign1 message (attached payload) and returns JSON
+ * text `{valid, reason}`. An empty `publicKey` lets the message carry
+ * no key (verification reports `missing_key`). `externalAad` is the
+ * external AAD bound into the `Sig_structure`. */
+export async function coseSign1Verify(
+  message: Uint8Array | number[],
+  publicKey: Uint8Array | number[],
+  externalAad: Uint8Array | number[],
+  backend = "test",
+): Promise<string> {
+  await init();
+  return wrap(() => wasmCoseSign1Verify(message, publicKey, externalAad, backend));
+}
+
+/** Verifies a detached COSE_Sign1 message against the supplied payload
+ * and returns JSON text `{valid, reason}`. */
+export async function coseSign1VerifyDetached(
+  message: Uint8Array | number[],
+  publicKey: Uint8Array | number[],
+  payload: Uint8Array | number[],
+  externalAad: Uint8Array | number[],
+  backend = "test",
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmCoseSign1VerifyDetached(message, publicKey, payload, externalAad, backend),
+  );
+}
+
+/** Deterministic CBOR of a C2PA claim map (RFC 8949 Section 4.2.1).
+ * `claimCbor` is the deterministic CBOR map of the claim. */
+export async function c2paClaimCbor(claimCbor: Uint8Array | number[]): Promise<Uint8Array> {
+  await init();
+  return wrap(() => wasmC2paClaimCbor(claimCbor));
+}
+
+/** Lowercase SHA-256 hex digest of the deterministic C2PA claim CBOR. */
+export async function c2paClaimDigest(claimCbor: Uint8Array | number[]): Promise<string> {
+  await init();
+  return wrap(() => wasmC2paClaimDigest(claimCbor));
+}
+
+/** The C2PA `Sig_structure` preimage bytes. */
+export async function c2paSigStructure(
+  claimCbor: Uint8Array | number[],
+  protectedHeaderCbor: Uint8Array | number[],
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() => wasmC2paSigStructure(claimCbor, protectedHeaderCbor));
+}
+
+/** Signs a C2PA claim as a detached COSE_Sign1_Tagged through the
+ * pluggable `test` backend. */
+export async function c2paSignClaim(
+  claimCbor: Uint8Array | number[],
+  protectedHeaderCbor: Uint8Array | number[],
+  privateKey: Uint8Array | number[],
+  unprotectedHeaderCbor: Uint8Array | number[],
+  backend = "test",
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() =>
+    wasmC2paSignClaim(claimCbor, protectedHeaderCbor, privateKey, unprotectedHeaderCbor, backend),
+  );
+}
+
+/** Verifies a C2PA claim signature and returns JSON text
+ * `{valid, reason}`. */
+export async function c2paVerifyClaim(
+  claimCbor: Uint8Array | number[],
+  signature: Uint8Array | number[],
+  publicKey: Uint8Array | number[],
+  backend = "test",
+): Promise<string> {
+  await init();
+  return wrap(() => wasmC2paVerifyClaim(claimCbor, signature, publicKey, backend));
+}
+
+/** RFC 9162 inclusion proof content CBOR: `[tree_size, leaf_index,
+ * [hash, ...]]` with the path entries given as lowercase hex strings. */
+export async function scittInclusionProofContent(
+  treeSize: number,
+  leafIndex: number,
+  inclusionPathHex: string[],
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() => wasmScittInclusionProofContent(treeSize, leafIndex, inclusionPathHex));
+}
+
+/** RFC 9162 consistency proof content CBOR: `[tree_size_1, tree_size_2,
+ * [hash, ...]]` with the path entries given as lowercase hex strings. */
+export async function scittConsistencyProofContent(
+  treeSize1: number,
+  treeSize2: number,
+  consistencyPathHex: string[],
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() =>
+    wasmScittConsistencyProofContent(treeSize1, treeSize2, consistencyPathHex),
+  );
+}
+
+/** The deterministic `Sig_structure` preimage bytes of a SCITT Signed
+ * Statement. `protectedHeaderCbor` and `cwtClaimsCbor` are
+ * deterministic CBOR maps (empty bytes mean absent/empty). */
+export async function scittSignedStatementSigStructure(
+  payload: Uint8Array | number[],
+  issuer: string,
+  subject: string,
+  protectedHeaderCbor: Uint8Array | number[],
+  cwtClaimsCbor: Uint8Array | number[],
+  externalAad: Uint8Array | number[],
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() =>
+    wasmScittSignedStatementSigStructure(
+      payload,
+      issuer,
+      subject,
+      protectedHeaderCbor,
+      cwtClaimsCbor,
+      externalAad,
+    ),
+  );
+}
+
+/** Builds and signs a SCITT Signed Statement (`COSE_Sign1_Tagged`)
+ * through the pluggable `test` backend. */
+export async function scittSignedStatement(
+  payload: Uint8Array | number[],
+  issuer: string,
+  subject: string,
+  protectedHeaderCbor: Uint8Array | number[],
+  privateKey: Uint8Array | number[],
+  cwtClaimsCbor: Uint8Array | number[],
+  detached: boolean,
+  externalAad: Uint8Array | number[],
+  backend = "test",
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() =>
+    wasmScittSignedStatement(
+      payload,
+      issuer,
+      subject,
+      protectedHeaderCbor,
+      privateKey,
+      cwtClaimsCbor,
+      detached,
+      externalAad,
+      backend,
+    ),
+  );
+}
+
+/** Verifies a SCITT Signed Statement (attached payload) and returns
+ * JSON text `{valid, reason}`. */
+export async function scittVerifySignedStatement(
+  message: Uint8Array | number[],
+  publicKey: Uint8Array | number[],
+  externalAad: Uint8Array | number[],
+  backend = "test",
+): Promise<string> {
+  await init();
+  return wrap(() => wasmScittVerifySignedStatement(message, publicKey, externalAad, backend));
+}
+
+/** Verifies a detached SCITT Signed Statement with the supplied payload
+ * and returns JSON text `{valid, reason}`. */
+export async function scittVerifySignedStatementDetached(
+  message: Uint8Array | number[],
+  publicKey: Uint8Array | number[],
+  payload: Uint8Array | number[],
+  externalAad: Uint8Array | number[],
+  backend = "test",
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmScittVerifySignedStatementDetached(message, publicKey, payload, externalAad, backend),
+  );
+}
+
+/** The deterministic `Sig_structure` preimage bytes of an RFC 9162
+ * inclusion receipt. `inclusionPathHex` entries are lowercase hex
+ * hashes; `protectedHeaderCbor` and `cwtClaimsCbor` are deterministic
+ * CBOR maps (empty bytes mean absent/empty). */
+export async function scittInclusionReceiptSigStructure(
+  root: Uint8Array | number[],
+  issuer: string,
+  subject: string,
+  protectedHeaderCbor: Uint8Array | number[],
+  treeSize: number,
+  leafIndex: number,
+  inclusionPathHex: string[],
+  cwtClaimsCbor: Uint8Array | number[],
+  externalAad: Uint8Array | number[],
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() =>
+    wasmScittInclusionReceiptSigStructure(
+      root,
+      issuer,
+      subject,
+      protectedHeaderCbor,
+      treeSize,
+      leafIndex,
+      inclusionPathHex,
+      cwtClaimsCbor,
+      externalAad,
+    ),
+  );
+}
+
+/** The deterministic `Sig_structure` preimage bytes of an RFC 9162
+ * consistency receipt. */
+export async function scittConsistencyReceiptSigStructure(
+  newerRoot: Uint8Array | number[],
+  issuer: string,
+  subject: string,
+  protectedHeaderCbor: Uint8Array | number[],
+  treeSize1: number,
+  treeSize2: number,
+  consistencyPathHex: string[],
+  cwtClaimsCbor: Uint8Array | number[],
+  externalAad: Uint8Array | number[],
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() =>
+    wasmScittConsistencyReceiptSigStructure(
+      newerRoot,
+      issuer,
+      subject,
+      protectedHeaderCbor,
+      treeSize1,
+      treeSize2,
+      consistencyPathHex,
+      cwtClaimsCbor,
+      externalAad,
+    ),
+  );
+}
+
+/** Builds and signs an RFC 9162 inclusion receipt through the
+ * pluggable `test` backend. */
+export async function scittInclusionReceipt(
+  root: Uint8Array | number[],
+  issuer: string,
+  subject: string,
+  protectedHeaderCbor: Uint8Array | number[],
+  privateKey: Uint8Array | number[],
+  treeSize: number,
+  leafIndex: number,
+  inclusionPathHex: string[],
+  cwtClaimsCbor: Uint8Array | number[],
+  detached: boolean,
+  externalAad: Uint8Array | number[],
+  backend = "test",
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() =>
+    wasmScittInclusionReceipt(
+      root,
+      issuer,
+      subject,
+      protectedHeaderCbor,
+      privateKey,
+      treeSize,
+      leafIndex,
+      inclusionPathHex,
+      cwtClaimsCbor,
+      detached,
+      externalAad,
+      backend,
+    ),
+  );
+}
+
+/** Builds and signs an RFC 9162 consistency receipt through the
+ * pluggable `test` backend. */
+export async function scittConsistencyReceipt(
+  newerRoot: Uint8Array | number[],
+  issuer: string,
+  subject: string,
+  protectedHeaderCbor: Uint8Array | number[],
+  privateKey: Uint8Array | number[],
+  treeSize1: number,
+  treeSize2: number,
+  consistencyPathHex: string[],
+  cwtClaimsCbor: Uint8Array | number[],
+  detached: boolean,
+  externalAad: Uint8Array | number[],
+  backend = "test",
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() =>
+    wasmScittConsistencyReceipt(
+      newerRoot,
+      issuer,
+      subject,
+      protectedHeaderCbor,
+      privateKey,
+      treeSize1,
+      treeSize2,
+      consistencyPathHex,
+      cwtClaimsCbor,
+      detached,
+      externalAad,
+      backend,
+    ),
+  );
+}
+
+/** Verifies a SCITT or COSE receipt (attached payload) and returns JSON
+ * text `{valid, reason}`. */
+export async function scittVerifyReceipt(
+  receipt: Uint8Array | number[],
+  publicKey: Uint8Array | number[],
+  externalAad: Uint8Array | number[],
+  backend = "test",
+): Promise<string> {
+  await init();
+  return wrap(() => wasmScittVerifyReceipt(receipt, publicKey, externalAad, backend));
+}
+
+/** Verifies a detached SCITT or COSE receipt against the Merkle root
+ * and returns JSON text `{valid, reason}`. */
+export async function scittVerifyReceiptDetached(
+  receipt: Uint8Array | number[],
+  publicKey: Uint8Array | number[],
+  root: Uint8Array | number[],
+  externalAad: Uint8Array | number[],
+  backend = "test",
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmScittVerifyReceiptDetached(receipt, publicKey, root, externalAad, backend),
+  );
+}
+
+/** Canonical Data Integrity proof configuration (JCS text or canonical
+ * N-Quads). `contextsJson` is a JSON object mapping context URLs to
+ * context documents (object or JSON text), or empty for none. An empty
+ * `cryptosuite` takes the suite from `proofOptions`. */
+export async function dataIntegrityProofConfiguration(
+  document: string,
+  proofOptions: string,
+  cryptosuite: string,
+  contextsJson = "",
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmDataIntegrityProofConfiguration(document, proofOptions, cryptosuite, contextsJson),
+  );
+}
+
+/** Canonical transformed unsecured document (JCS text or canonical
+ * N-Quads). `contextsJson` as `dataIntegrityProofConfiguration`. */
+export async function dataIntegrityTransformedDocument(
+  document: string,
+  cryptosuite: string,
+  contextsJson = "",
+): Promise<string> {
+  await init();
+  return wrap(() => wasmDataIntegrityTransformedDocument(document, cryptosuite, contextsJson));
+}
+
+/** The binary Data Integrity signing preimage (`proofConfigHash ||
+ * transformedDocumentHash`). */
+export async function dataIntegrityHashData(
+  document: string,
+  proofOptions: string,
+  cryptosuite: string,
+  contextsJson = "",
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() =>
+    wasmDataIntegrityHashData(document, proofOptions, cryptosuite, contextsJson),
+  );
+}
+
+/** Lowercase hex of the Data Integrity signing preimage. */
+export async function dataIntegrityHashDataHex(
+  document: string,
+  proofOptions: string,
+  cryptosuite: string,
+  contextsJson = "",
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmDataIntegrityHashDataHex(document, proofOptions, cryptosuite, contextsJson),
+  );
+}
+
+/** Creates a Data Integrity proof through the pluggable `test` backend
+ * and returns the proof JSON object as JCS text. */
+export async function dataIntegrityCreateProof(
+  document: string,
+  proofOptions: string,
+  privateKey: Uint8Array | number[],
+  cryptosuite: string,
+  contextsJson = "",
+  backend = "test",
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmDataIntegrityCreateProof(
+      document,
+      proofOptions,
+      privateKey,
+      cryptosuite,
+      contextsJson,
+      backend,
+    ),
+  );
+}
+
+/** Verifies a Data Integrity proof and returns JSON text with
+ * `verified`, `cryptosuite`, `reason`, the preimage hex values and the
+ * canonical artifacts. An empty `publicKey` resolves the `did:key`
+ * Multikey verificationMethod instead. */
+export async function dataIntegrityVerifyProof(
+  document: string,
+  publicKey: Uint8Array | number[],
+  contextsJson = "",
+  backend = "test",
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmDataIntegrityVerifyProof(document, publicKey, contextsJson, backend),
+  );
+}
+
+/** Encodes a JWS protected header JSON object as
+ * `base64url(JCS(header))`. */
+export async function jwsEncodeProtectedHeader(headerJson: string): Promise<string> {
+  await init();
+  return wrap(() => wasmJwsEncodeProtectedHeader(headerJson));
+}
+
+/** Decodes a base64url protected header into its canonical JSON text. */
+export async function jwsDecodeProtectedHeader(encoded: string): Promise<string> {
+  await init();
+  return wrap(() => wasmJwsDecodeProtectedHeader(encoded));
+}
+
+/** RFC 7515 Section 5.1 signing input over a JCS header and JSON
+ * payload (same value as `agentPayloadJwsSigningInput`, now computing
+ * directly in the Rust core). */
+export async function jwsSigningInput(
+  headerJson: string,
+  payloadJson: string,
+): Promise<string> {
+  await init();
+  return wrap(() => wasmJwsSigningInput(headerJson, payloadJson));
+}
+
+/** RFC 7515 Section 5.1 signing input over a JCS header and raw payload
+ * octets (same value as `agentPayloadJwsSigningInputBytes`). */
+export async function jwsSigningInputBytes(
+  headerJson: string,
+  payload: Uint8Array | number[],
+): Promise<string> {
+  await init();
+  return wrap(() => wasmJwsSigningInputBytes(headerJson, payload));
+}
+
+/** Signs a JWS over a JSON payload through the pluggable `test` backend
+ * and returns the `{protected, signature}` JSON object as text.
+ * `alg`, when non-empty, pins the expected JWS algorithm. */
+export async function jwsSign(
+  headerJson: string,
+  payloadJson: string,
+  privateKey: Uint8Array | number[],
+  backend = "test",
+  alg = "",
+): Promise<string> {
+  await init();
+  return wrap(() => wasmJwsSign(headerJson, payloadJson, privateKey, backend, alg));
+}
+
+/** Signs a JWS over raw payload octets through the pluggable `test`
+ * backend and returns the `{protected, signature}` JSON object. */
+export async function jwsSignBytes(
+  headerJson: string,
+  payload: Uint8Array | number[],
+  privateKey: Uint8Array | number[],
+  backend = "test",
+  alg = "",
+): Promise<string> {
+  await init();
+  return wrap(() => wasmJwsSignBytes(headerJson, payload, privateKey, backend, alg));
+}
+
+/** Verifies a JWS signature over a JSON payload. */
+export async function jwsVerify(
+  protectedHeader: string,
+  payloadJson: string,
+  signature: string,
+  publicKey: Uint8Array | number[],
+  backend = "test",
+): Promise<boolean> {
+  await init();
+  return wrap(() =>
+    wasmJwsVerify(protectedHeader, payloadJson, signature, publicKey, backend),
+  );
+}
+
+/** Verifies a JWS signature over raw payload octets. */
+export async function jwsVerifyBytes(
+  protectedHeader: string,
+  payload: Uint8Array | number[],
+  signature: string,
+  publicKey: Uint8Array | number[],
+  backend = "test",
+): Promise<boolean> {
+  await init();
+  return wrap(() =>
+    wasmJwsVerifyBytes(protectedHeader, payload, signature, publicKey, backend),
+  );
+}
+
+/** The canonical A2A Agent Card payload (JCS of the card without
+ * `signatures`). */
+export async function agentCardCanonicalPayload(cardJson: string): Promise<string> {
+  await init();
+  return wrap(() => wasmAgentCardCanonicalPayload(cardJson));
+}
+
+/** Creates an A2A `AgentCardSignature` JSON object through the
+ * pluggable `test` backend and returns it as text.
+ * `unprotectedHeaderJson` is the optional unprotected header JSON
+ * (empty for none); `alg`, when non-empty, pins the expected
+ * algorithm. */
+export async function agentCardSign(
+  cardJson: string,
+  protectedHeaderJson: string,
+  privateKey: Uint8Array | number[],
+  unprotectedHeaderJson = "",
+  backend = "test",
+  alg = "",
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmAgentCardSign(cardJson, protectedHeaderJson, privateKey, unprotectedHeaderJson, backend, alg),
+  );
+}
+
+/** Verifies an A2A `AgentCardSignature` JSON object against an Agent
+ * Card. */
+export async function agentCardVerify(
+  cardJson: string,
+  signatureJson: string,
+  publicKey: Uint8Array | number[],
+  backend = "test",
+): Promise<boolean> {
+  await init();
+  return wrap(() => wasmAgentCardVerify(cardJson, signatureJson, publicKey, backend));
+}
+
+/** Lowercase hex SHA-256 `content_id` of an A2A signed receipt. */
+export async function signedReceiptContentId(receiptJson: string): Promise<string> {
+  await init();
+  return wrap(() => wasmSignedReceiptContentId(receiptJson));
+}
+
+/** The JCS signature preimage of an A2A signed receipt. */
+export async function signedReceiptSignaturePreimage(receiptJson: string): Promise<string> {
+  await init();
+  return wrap(() => wasmSignedReceiptSignaturePreimage(receiptJson));
+}
+
+/** Signs an A2A signed receipt through the pluggable `test` backend and
+ * returns the sealed receipt JSON (carrying `content_id` and
+ * `signature`). `signerPublicKey` is the explicit key encoding (`hex`
+ * for Ed25519, standard base64 for ML-DSA-65); an empty string derives
+ * it from the private key through the backend. `alg` is `Ed25519` or
+ * `ML-DSA-65`. */
+export async function signedReceiptSign(
+  receiptJson: string,
+  privateKey: Uint8Array | number[],
+  kid: string,
+  signerPublicKey: string,
+  alg: string,
+  backend = "test",
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmSignedReceiptSign(receiptJson, privateKey, kid, signerPublicKey, alg, backend),
+  );
+}
+
+/** Verifies an A2A signed receipt and returns JSON text
+ * `{code, result, reason}`. `didDocumentsJson` maps DIDs to DID
+ * documents; `trustedPublicKeysJson` is a JSON array of standard-base64
+ * ML-DSA-65 public keys (empty means none). */
+export async function signedReceiptVerify(
+  receiptJson: string,
+  didDocumentsJson = "",
+  trustedPublicKeysJson = "",
+  backend = "test",
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmSignedReceiptVerify(receiptJson, didDocumentsJson, trustedPublicKeysJson, backend),
+  );
+}
+
+/** The JCS bytes of a PQ hybrid delegation envelope without
+ * `signatures`. */
+export async function pqDelegationCanonicalBytes(envelopeJson: string): Promise<string> {
+  await init();
+  return wrap(() => wasmPqDelegationCanonicalBytes(envelopeJson));
+}
+
+/** The binary PQ hybrid delegation signing preimage. */
+export async function pqDelegationPreimage(
+  envelopeJson: string,
+): Promise<Uint8Array> {
+  await init();
+  return wrap(() => wasmPqDelegationPreimage(envelopeJson));
+}
+
+/** The lowercase hex form of the PQ hybrid delegation signing
+ * preimage. */
+export async function pqDelegationPreimageHex(envelopeJson: string): Promise<string> {
+  await init();
+  return wrap(() => wasmPqDelegationPreimageHex(envelopeJson));
+}
+
+/** The composite `shake256:` key identifier from hex-encoded Ed25519 and
+ * ML-DSA-65 public keys. */
+export async function pqDelegationCompositeKid(
+  ed25519PublicKeyHex: string,
+  mlDsa65PublicKeyHex: string,
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmPqDelegationCompositeKid(ed25519PublicKeyHex, mlDsa65PublicKeyHex),
+  );
+}
+
+/** Signs a PQ hybrid delegation envelope through the pluggable `test`
+ * backend and returns the signed envelope JSON. */
+export async function pqDelegationSign(
+  envelopeJson: string,
+  ed25519PrivateKey: Uint8Array | number[],
+  mlDsa65PrivateKey: Uint8Array | number[],
+  backend = "test",
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmPqDelegationSign(envelopeJson, ed25519PrivateKey, mlDsa65PrivateKey, backend),
+  );
+}
+
+/** Verifies a PQ hybrid delegation envelope and returns the result
+ * string (`VALID`, `MALFORMED`, `KID_MISMATCH`, `SIGNATURE_INVALID` or
+ * `EXPIRED`). `verificationTime` is an integer Unix timestamp. */
+export async function pqDelegationVerify(
+  envelopeJson: string,
+  ed25519PublicKeyHex: string,
+  mlDsa65PublicKeyHex: string,
+  verificationTime: number,
+  backend = "test",
+): Promise<string> {
+  await init();
+  return wrap(() =>
+    wasmPqDelegationVerify(
+      envelopeJson,
+      ed25519PublicKeyHex,
+      mlDsa65PublicKeyHex,
+      verificationTime,
+      backend,
+    ),
+  );
 }
