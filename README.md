@@ -31,12 +31,16 @@ The wasm bundle is pinned in `scripts/fetch-wasm.sh`
 views (`test/data/conformance.json`, `test/data/html_conformance.json`)
 are derived from the pinned `moxml/conformance` corpus with
 `tools/export_legacy_views.py` (`CONFORMANCE_REF` plus pinned SHA-256
-digests), and the generated parity matrix is fetched at the same ref
+digests), the shared agent-payload vectors
+(`test/fixtures/agent_payload/vectors.json`) are rendered from the same
+corpus with `tools/export_fixture_views.py` (`AGENT_PAYLOAD_SHA256`),
+and the generated parity matrix is fetched at the same ref
 (`PARITY_MATRIX_SHA256`). The pin in effect is recorded in
 `vendor/canon-wasm/.pin`, `test/data/.pin-legacy-views.json` and
 `test/.pin-parity-matrix.json`. Bump the pins (with their checksums) in
 one edit there; the package version follows the runtime, not the bundle
-release.
+release. None of the derived files is committed: the corpus is the
+single source of truth.
 
 ## Use
 

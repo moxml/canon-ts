@@ -2,6 +2,7 @@ node_modules/
 dist/
 vendor/canon-wasm/
 test/data/
+test/fixtures/agent_payload/vectors.json
 test/parity-matrix.json
 test/.pin-parity-matrix.json
 vendor/conformance/
