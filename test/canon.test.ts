@@ -2,7 +2,8 @@
 // corpus (test/data, fetched at the canon-rs release pin) driven through
 // the wasm bundle — the same canonical bytes, digests, equivalence
 // answers and structured differences the Ruby gem and the Rust crate pin.
-// YAML rows are pinned as the bundle's explicit refusal.
+// YAML rows are pinned as the bundle's explicit refusal; TOML rows run
+// positively (the bundle carries teptris's wasm TOML engine).
 import { describe, expect, it, beforeAll } from "vitest";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -318,6 +319,60 @@ describe("HTML", () => {
   }
 });
 
+describe("TOML", () => {
+  for (const [name, c] of Object.entries(corpus.toml_canonical ?? {})) {
+    it(name, async () => {
+      if (c.error) {
+        await expect(canonicalForm("toml", c.input!)).rejects.toBeInstanceOf(CanonError);
+        return;
+      }
+      expect(await canonicalForm("toml", c.input!)).toBe(c.canonical);
+      if (c.digest) expect(await canonicalDigest("toml", c.input!)).toBe(c.digest);
+      expect(new TextDecoder().decode(await canonicalBytes("toml", c.input!))).toBe(c.canonical);
+    });
+  }
+
+  it("equates TOML surface variants and drops comments", async () => {
+    expect(await canonicalForm("toml", "a=1  # note\n")).toBe("a = 1\n");
+    expect(await equivalent("toml", "a=1\n", "a = 1  # note\n")).toBe(true);
+    const reordered = await diff("toml", "b = 2\na = 1\n", "a = 1\nb = 2\n");
+    expect(reordered.format).toBe("toml");
+    expect(reordered.isEquivalent()).toBe(true);
+  });
+
+  it("reports structured differences", async () => {
+    const result = await diff("toml", "a = 1\n", "a = 2\n");
+    expect(result.format).toBe("toml");
+    expect(result.equivalent).toBe(false);
+    expect(result.isEquivalent()).toBe(false);
+    expect(result.differences.length).toBeGreaterThan(0);
+  });
+
+  it("semantically diffs TOML documents", async () => {
+    const result = await semanticDiff("toml", "a = 1\n", "a = 2\n");
+    expect(result.format).toBe("toml");
+    expect(result.equivalent).toBe(false);
+    expect(result.operations.length).toBeGreaterThan(0);
+  });
+
+  it("patches and merges TOML documents", async () => {
+    const patch = await patchGenerate("toml", "a = 1\nb = 2\n", "a = 1\nb = 3\n");
+    expect(await patchApply("toml", "a = 1\nb = 2\n", patch)).toBe("a = 1\nb = 3\n");
+    expect(await mergePatch("toml", "[t]\nx = 1\ny = 2\n", "[t]\nx = 9\n")).toBe(
+      "[t]\nx = 9\ny = 2\n",
+    );
+    const merged = await merge("toml", "a = 1\nb = 2\n", "a = 10\nb = 2\n", "a = 1\nb = 20\n");
+    expect(merged.clean).toBe(true);
+    expect(merged.merged).toBe("a = 10\nb = 20\n");
+  });
+
+  it("refuses malformed TOML and depth-bomb input with CanonError", async () => {
+    await expect(canonicalForm("toml", "a = ")).rejects.toBeInstanceOf(CanonError);
+    const deep = `a = ${"[".repeat(513)}1${"]".repeat(513)}\n`;
+    await expect(canonicalForm("toml", deep)).rejects.toThrow(/toml_depth/);
+  });
+});
+
 describe("equivalence", () => {
   const sections: Record<string, Format> = {
     xml_equivalence: "xml",
@@ -347,7 +402,7 @@ describe("equivalence", () => {
   });
 
   it("validates formats and profiles", async () => {
-    await expect(canonicalForm("toml" as Format, "a = 1")).rejects.toThrow(/Unsupported format/);
+    await expect(canonicalForm("bson" as Format, "a = 1")).rejects.toThrow(/Unsupported format/);
     await expect(equivalent("xml", "<r/>", "<r/>", { profile: "lenient" as Profile })).rejects.toThrow(
       /unknown profile/,
     );
@@ -746,9 +801,7 @@ describe("semantic diff", () => {
     );
     await expect(semanticDiff("string", "a", "b")).rejects.toThrow(/string has no semantic tree/);
     await expect(semanticEquivalent("string", "a", "b")).rejects.toBeInstanceOf(CanonError);
-    await expect(semanticDiff("toml" as Format, "a = 1", "a = 2")).rejects.toThrow(
-      /Unsupported format/,
-    );
+    expect((await semanticDiff("toml", "a = 1\n", "a = 2\n")).equivalent).toBe(false);
     await expect(semanticDiff("json", "{}", "{}", { profile: "rendered" })).rejects.toThrow(
       /unsupported match profile/,
     );
@@ -1202,6 +1255,11 @@ describe("streaming digest and canonical writer", () => {
     }
     const html = "<p>hi</p>";
     expect(await streamDigest("html", html, 1)).toBe(await canonicalDigest("html", html));
+    const toml = "b = 2\na = 1\n";
+    for (const chunkSize of [1, 3, toml.length]) {
+      expect(await streamDigest("toml", toml, chunkSize)).toBe(await canonicalDigest("toml", toml));
+      expect(await streamCanonical("toml", toml, chunkSize)).toBe(await canonicalForm("toml", toml));
+    }
   });
 
   it("splits multi-byte UTF-8 across chunks", async () => {
@@ -1241,8 +1299,6 @@ describe("streaming digest and canonical writer", () => {
     );
     await expect(createDigestStream("string")).rejects.toThrow(/Unsupported format/);
     await expect(createCanonicalStream("string")).rejects.toThrow(/Unsupported format/);
-    await expect(createDigestStream("toml" as Format)).rejects.toThrow(/Unsupported format/);
-    await expect(createCanonicalStream("toml" as Format)).rejects.toThrow(/Unsupported format/);
   });
 
   it("refuses use after finish and malformed input with CanonError", async () => {

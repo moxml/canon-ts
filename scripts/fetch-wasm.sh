@@ -21,13 +21,13 @@
 # canonical pins are listed in moxml/conformance dist/pins.json.
 set -euo pipefail
 
-CANON_RS_RELEASE="${CANON_RS_RELEASE:-v0.4.0}"
+CANON_RS_RELEASE="${CANON_RS_RELEASE:-v0.4.1}"
 # sha256 of each pinned download. A release bump changes these too; an
 # override of a *_RELEASE variable needs the matching *_SHA256 override.
 # CANON_WASM_URL points at a locally built bundle (wasm-pack in canon-rs)
 # before the release asset exists.
 CANON_WASM_URL="${CANON_WASM_URL:-https://github.com/moxml/canon-rs/releases/download/${CANON_RS_RELEASE}/canon-wasm-${CANON_RS_RELEASE#v}.tgz}"
-CANON_WASM_SHA256="${CANON_WASM_SHA256:-3740a2246dbc50a4f7db48d9bf276cf1399f2cf53e98695d6fe814f12f296a07}"
+CANON_WASM_SHA256="${CANON_WASM_SHA256:-5ed3d31ebac37ead4df7559f5248d6d5570d9ab466b46caaf5271ce497db0bd1}"
 LEGACY_CONFORMANCE_SHA256="${LEGACY_CONFORMANCE_SHA256:-c896ebe436c8cc17cd4247679e685764b36c4883cf3308347359cb777d47a0ca}"
 LEGACY_HTML_SHA256="${LEGACY_HTML_SHA256:-c5c9e4dd6f50a02f7367e02e168cfa5e3bdc7ccc82bc26db821e0e761c1f63bf}"
 AGENT_PAYLOAD_SHA256="${AGENT_PAYLOAD_SHA256:-f9fb700429406289c95fa872902ef5f910588df44fa66bc07dfc95a1e2da10f2}"
@@ -35,8 +35,8 @@ AGENT_PAYLOAD_SHA256="${AGENT_PAYLOAD_SHA256:-f9fb700429406289c95fa872902ef5f910
 # tools/export_legacy_views.py, moxml/conformance#2) and the generated
 # parity matrix (dist/parity-matrix.json, moxml/conformance#3) are both
 # fetched/derived at this ref, never vendored.
-CONFORMANCE_REF="${CONFORMANCE_REF:-c260220490df450f05d5379a3f0995c0564f5fd5}"
-PARITY_MATRIX_SHA256="${PARITY_MATRIX_SHA256:-5988ca13c9d219912c77bebe9fe11c64f931f2a86a83cf0c857402dfcfaa2659}"
+CONFORMANCE_REF="${CONFORMANCE_REF:-17fbe6c21a99274dc9d63e5f22c338ff2393e849}"
+PARITY_MATRIX_SHA256="${PARITY_MATRIX_SHA256:-8ac562ecf640e5e13824b6a74120448621b31f647ee7bfab216ec50dfa1b8730}"
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1

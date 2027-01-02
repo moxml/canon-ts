@@ -107,8 +107,17 @@ import {
 import { readWasmBytes } from "./wasm-bytes.js";
 
 /** Document formats of the canon contract. `yaml` is refused in the wasm
- * bundle (the yeptris engine has no freestanding wasm build). */
-export type Format = "xml" | "json" | "yaml" | "string" | "html" | "html4" | "html5";
+ * bundle (the yeptris engine has no freestanding wasm build); TOML is
+ * carried in the bundle through teptris's freestanding wasm build. */
+export type Format =
+  | "xml"
+  | "json"
+  | "yaml"
+  | "toml"
+  | "string"
+  | "html"
+  | "html4"
+  | "html5";
 
 /** Ruby Canon's named match profiles. `rendered` is XML/HTML only;
  * `html4`/`html5` are HTML only. */
