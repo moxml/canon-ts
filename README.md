@@ -2,7 +2,7 @@
 
 The npm package for the canon-ts repository — the TypeScript runtime of [canon](https://github.com/moxml/canon) — canonical
 forms, canonical SHA-256 digests and canonical-equivalence comparison with
-structured differences for XML, JSON and HTML, over the
+structured differences for XML, JSON, HTML and TOML, over the
 [canon-rs](https://github.com/moxml/canon-rs) wasm bundle.
 
 The runtime is a typed binding over the wasm-bindgen face of canon-rs (the
@@ -478,11 +478,12 @@ diffs, semantic diffs, patches and merges — throws `CanonError:
 Unsupported format: yaml is not available in the wasm bundle …`. XML,
 HTML and JSON are complete.
 
-**TOML is refused in the wasm bundle**: the teptris TOML engine has no
-freestanding wasm build either, so TOML canonical forms, digests,
-equivalence, diffs, patches and merges throw `CanonError: Unsupported
-format: toml is not available in the wasm bundle …`; TOML wrappers need a
-teptris wasm build and canon-rs wasm exports (canon-ts#18).
+**TOML is carried in the wasm bundle**: teptris 0.4.14's freestanding
+wasm build compiles the TOML engine into the module (weak libc shim,
+links alongside leptris/wasm), so TOML canonical forms, digests,
+equivalence, diffs, semantic diffs, patches, merges and streams match
+the Rust and Ruby runtimes. `format` accepts `"toml"` on every wrapper
+that takes a format; YAML remains the one refused format.
 
 **Agent-payload helpers compose the wasm primitives**: canon-rs v0.1.13
 had no wasm exports for `agent_payload`, so the `agentPayload*` wrappers
@@ -561,14 +562,15 @@ newline-delimited JSON-RPC 2.0 on stdin/stdout, imports the built package
 (`dist/index.js`, so run `npm run build` first) and declares only the
 capabilities the shipped TypeScript surface implements: canonicalize, digest,
 verify, diff (structured and semantic), patch, merge, preimage, CBOR, RDFC-1.0
-and the streaming digest lane. YAML (refused in the wasm bundle), TOML, JSON-LD,
+and the streaming digest lane, with TOML canonicalization, digest, diff,
+patch and merge declared. YAML (refused in the wasm bundle), JSON-LD,
 packages, exclusive/subset C14N and `parse` are not declared, so the runner
 records those cases as capability skips rather than failures. The signing
 preimages (JCS preimage, JWK thumbprint, JWS signing input) are composed from
 the runtime's `jcsCanonicalize` / SHA-256 primitives.
 
 The corpus is pinned by `scripts/fetch-conformance-corpus.sh`
-(`CONFORMANCE_REF=c260220490df450f05d5379a3f0995c0564f5fd5`, corpus 0.1.0,
+(`CONFORMANCE_REF=17fbe6c21a99274dc9d63e5f22c338ff2393e849`, corpus 0.1.0,
 digest `sha256:5d802a81a0cf26956d6036c81c46abfafc75cc6b635346721df3f32b20556a11`),
 which extracts to `vendor/conformance` and records the pin in
 `vendor/.pin-conformance-corpus.json`. Run the report locally with:

@@ -1,7 +1,7 @@
 {
   "name": "@moxml/canon",
-  "version": "0.4.0",
-  "description": "The canon contract — canonical forms, canonical digests and canonical-equivalence comparison for XML, JSON and HTML: the TypeScript runtime over the canon-rs wasm bundle",
+  "version": "0.4.1",
+  "description": "The canon contract — canonical forms, canonical digests and canonical-equivalence comparison for XML, JSON, HTML and TOML: the TypeScript runtime over the canon-rs wasm bundle",
   "type": "module",
   "license": "MIT",
   "keywords": [
@@ -14,6 +14,7 @@
     "xml",
     "json",
     "html",
+    "toml",
     "diff",
     "semantic-diff",
     "wasm"

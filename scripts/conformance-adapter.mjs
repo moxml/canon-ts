@@ -71,7 +71,7 @@ const OPERATIONS = [
   "patch",
 ];
 
-const FORMATS = ["json", "xml", "html", "cbor", "nquads", "jwk", "jws"];
+const FORMATS = ["json", "xml", "html", "toml", "cbor", "nquads", "jwk", "jws"];
 
 const SPECS = [
   "rfc8785",
@@ -89,6 +89,7 @@ const SPECS = [
   "canon-json-formatter",
   "canon-html-canonical",
   "canon-equivalence",
+  "toml-1.1",
   "rfc6902",
   "rfc7396",
   "rfc5261",
@@ -98,8 +99,11 @@ const FEATURES = ["lane/streaming"];
 
 // Hazard classes this adapter enforces and reports as structured limit or
 // refusal errors. Depth/size/node-count/entity-expansion/stream-buffer and
-// YAML/TOML/JSON-LD/package hazards are not declared: the shipped TypeScript
-// surface has no corresponding bound or parser.
+// YAML/JSON-LD/package hazards are not declared: the shipped TypeScript
+// surface has no corresponding bound or parser. TOML parse refusals
+// (duplicate keys, malformed input) are declared through duplicate-keys;
+// the TOML depth limit is enforced (limit_type toml_depth) but hazard/depth
+// stays off the declared set like the other formats' depth bombs.
 const HAZARD_CLASSES = [
   "cbor",
   "duplicate-keys",
@@ -242,6 +246,12 @@ function mapError(error) {
   if (/duplicate key/i.test(message)) {
     return errorResult("duplicate_key", message);
   }
+  // TOML parse refusals: the corpus classifies every malformed TOML
+  // document (including integer out of range) as malformed_toml, while a
+  // duplicate key stays duplicate_key above.
+  if (/TOML parse error/i.test(message)) {
+    return errorResult("malformed_toml", message);
+  }
   if (/surrogate/i.test(message)) {
     return errorResult("lone_surrogate", message);
   }
@@ -352,7 +362,11 @@ async function canonicalize(caseParams) {
     return okText(await canon.rdfcCanonicalize(text), "application/n-quads");
   }
 
-  if (format === "yaml" || format === "toml" || format === "jsonld") {
+  if (format === "toml") {
+    return okText(await canon.canonicalForm("toml", inputText(caseParams, "input")), "application/toml");
+  }
+
+  if (format === "yaml" || format === "jsonld") {
     return unsupported(`format ${format} is not on the TypeScript surface`);
   }
   return unsupported(`canonicalize format ${JSON.stringify(format)}`);
@@ -651,7 +665,7 @@ async function digest(caseParams) {
     return okText(sha256Hex(await canon.jcsCanonicalize(text)), "text/plain");
   }
   const format = options.format;
-  if (!["json", "xml", "html", "cbor", "nquads"].includes(format)) {
+  if (!["json", "xml", "html", "toml", "cbor", "nquads"].includes(format)) {
     return unsupported(`digest format ${JSON.stringify(format)} is not on the TypeScript surface`);
   }
   if (options.streaming) {
@@ -671,6 +685,9 @@ async function digest(caseParams) {
   }
   if (format === "html") {
     return okText(await canon.canonicalDigest("html", inputText(caseParams, "input")), "text/plain");
+  }
+  if (format === "toml") {
+    return okText(await canon.canonicalDigest("toml", inputText(caseParams, "input")), "text/plain");
   }
   if (format === "cbor") {
     return okText(await canon.cborCanonicalDigest(inputBytes(caseParams, "input")), "text/plain");
@@ -846,7 +863,7 @@ function compareOptions(options, forSemantic) {
 async function diff(caseParams) {
   const options = caseParams.options || {};
   const format = options.format;
-  if (!["xml", "json", "html"].includes(format)) {
+  if (!["xml", "json", "html", "toml"].includes(format)) {
     return unsupported(`diff format ${JSON.stringify(format)} is not on the TypeScript surface`);
   }
   const first = inputText(caseParams, "a");
@@ -876,6 +893,7 @@ function mediaForFormat(format) {
     case "json": return "application/json";
     case "xml": return "application/xml";
     case "yaml": return "application/yaml";
+    case "toml": return "application/toml";
     default: return "application/octet-stream";
   }
 }
@@ -883,7 +901,7 @@ function mediaForFormat(format) {
 async function patch(caseParams) {
   const options = caseParams.options || {};
   const format = options.format;
-  if (!["json", "xml"].includes(format)) {
+  if (!["json", "xml", "toml"].includes(format)) {
     return unsupported(`patch format ${JSON.stringify(format)} is not on the TypeScript surface`);
   }
   if (options.kind === "generate") {
