@@ -568,8 +568,8 @@ preimages (JCS preimage, JWK thumbprint, JWS signing input) are composed from
 the runtime's `jcsCanonicalize` / SHA-256 primitives.
 
 The corpus is pinned by `scripts/fetch-conformance-corpus.sh`
-(`CONFORMANCE_REF=e4b9895e5ff141adb0cdfefe66f39f139f126d13`, corpus 0.1.0,
-digest `sha256:f3a1dbb5c13f1cb419d6fc6b17554cd36a6c1a3fcaf7fea17f920615bb5add1b`),
+(`CONFORMANCE_REF=c260220490df450f05d5379a3f0995c0564f5fd5`, corpus 0.1.0,
+digest `sha256:5d802a81a0cf26956d6036c81c46abfafc75cc6b635346721df3f32b20556a11`),
 which extracts to `vendor/conformance` and records the pin in
 `vendor/.pin-conformance-corpus.json`. Run the report locally with:
 
