@@ -1,9 +1,10 @@
 // Agent-payload canonicalization conformance (moxml/canon#480, canon-ts#20).
 //
-// Drives the shared `canon-agent-payload-vectors/1` fixture byte-for-byte
-// — the same file checked into canon-rs (`tests/fixtures/agent_payload/
-// vectors.json`) and Ruby canon (`spec/fixtures/agent_payload/
-// vectors.json`), pinned here by its SHA-256. The TypeScript helpers
+// Drives the shared `canon-agent-payload-vectors/1` fixture byte-for-byte.
+// The fixture is rendered from the pinned moxml/conformance corpus by
+// tools/export_fixture_views.py through scripts/fetch-wasm.sh (never
+// committed; SHA-256 checked at fetch and pinned again here, the same
+// bytes canon-rs and Ruby canon assert). The TypeScript helpers
 // compose the wasm bundle's JCS, JSON-digest and CBOR primitives plus
 // base64url and JWK member selection; every expected value is asserted
 // exactly as the Rust and Ruby implementations assert it.

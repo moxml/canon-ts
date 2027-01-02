@@ -8,6 +8,11 @@
 #                                         tools/export_legacy_views.py
 #                                         (moxml/conformance#2), never vendored
 #   test/data/html_conformance.json
+#   test/fixtures/agent_payload/vectors.json
+#                                       — shared agent-payload vectors rendered
+#                                         from the pinned corpus by
+#                                         tools/export_fixture_views.py,
+#                                         never vendored
 #   test/parity-matrix.json             — the generated cross-runtime parity
 #                                         matrix at CONFORMANCE_REF
 #                                         (moxml/conformance registry/parity-matrix.json;
@@ -25,6 +30,7 @@ CANON_WASM_URL="${CANON_WASM_URL:-https://github.com/moxml/canon-rs/releases/dow
 CANON_WASM_SHA256="${CANON_WASM_SHA256:-6610cae314e48ae4a9e222ef869647492764520ffb5c9adf19c9057a812204b8}"
 LEGACY_CONFORMANCE_SHA256="${LEGACY_CONFORMANCE_SHA256:-c896ebe436c8cc17cd4247679e685764b36c4883cf3308347359cb777d47a0ca}"
 LEGACY_HTML_SHA256="${LEGACY_HTML_SHA256:-c5c9e4dd6f50a02f7367e02e168cfa5e3bdc7ccc82bc26db821e0e761c1f63bf}"
+AGENT_PAYLOAD_SHA256="${AGENT_PAYLOAD_SHA256:-f9fb700429406289c95fa872902ef5f910588df44fa66bc07dfc95a1e2da10f2}"
 # moxml/conformance ref: the legacy corpus views (derived with
 # tools/export_legacy_views.py, moxml/conformance#2) and the generated
 # parity matrix (dist/parity-matrix.json, moxml/conformance#3) are both
@@ -82,10 +88,11 @@ fetch_legacy_views() {
   local pin="$here/test/data/.pin-legacy-views.json"
   if [ -f "$pin" ] && [ "$(cat "$pin")" = "${CONFORMANCE_REF}" ] \
     && [ -f "$here/test/data/conformance.json" ] \
-    && [ -f "$here/test/data/html_conformance.json" ]; then
+    && [ -f "$here/test/data/html_conformance.json" ] \
+    && [ -f "$here/test/fixtures/agent_payload/vectors.json" ]; then
     return 0
   fi
-  mkdir -p "$here/test/data"
+  mkdir -p "$here/test/data" "$here/test/fixtures/agent_payload"
   local work
   work="$(mktemp -d)"
   mkdir -p "$work/corpus"
@@ -94,11 +101,15 @@ fetch_legacy_views() {
   tar -xzf "$work/corpus.tar.gz" -C "$work/corpus" --strip-components=1
   python3 "$work/corpus/tools/export_legacy_views.py" \
     --corpus "$work/corpus" --out-dir "$here/test/data"
+  python3 "$work/corpus/tools/export_fixture_views.py" \
+    --corpus "$work/corpus" \
+    --agent-payload-file "$here/test/fixtures/agent_payload/vectors.json"
   verify_sha "$here/test/data/conformance.json" "$LEGACY_CONFORMANCE_SHA256" "conformance.json"
   verify_sha "$here/test/data/html_conformance.json" "$LEGACY_HTML_SHA256" "html_conformance.json"
+  verify_sha "$here/test/fixtures/agent_payload/vectors.json" "$AGENT_PAYLOAD_SHA256" "agent_payload/vectors.json"
   printf '%s\n' "$CONFORMANCE_REF" > "$pin"
   rm -rf "$work"
-  echo "test/data/{conformance,html_conformance}.json derived from moxml/conformance at $CONFORMANCE_REF"
+  echo "test/data/{conformance,html_conformance}.json and test/fixtures/agent_payload/vectors.json derived from moxml/conformance at $CONFORMANCE_REF"
 }
 
 fetch_legacy_views
