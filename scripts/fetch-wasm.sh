@@ -35,8 +35,8 @@ AGENT_PAYLOAD_SHA256="${AGENT_PAYLOAD_SHA256:-f9fb700429406289c95fa872902ef5f910
 # tools/export_legacy_views.py, moxml/conformance#2) and the generated
 # parity matrix (dist/parity-matrix.json, moxml/conformance#3) are both
 # fetched/derived at this ref, never vendored.
-CONFORMANCE_REF="${CONFORMANCE_REF:-0a7aefb3525f289a8d5ec43572f5d887075a0598}"
-PARITY_MATRIX_SHA256="${PARITY_MATRIX_SHA256:-35cd02ddc4f7dab236344ad6d59fd00dc49d3bace54555645d351fbf2f1becfd}"
+CONFORMANCE_REF="${CONFORMANCE_REF:-d85985624c4b2c6249350465229c227248f4e38e}"
+PARITY_MATRIX_SHA256="${PARITY_MATRIX_SHA256:-a119db9263fc13db04c4ff8830628270664bbebba387ea2e8504bb1c183059e3}"
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
